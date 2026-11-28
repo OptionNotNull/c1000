@@ -146,6 +146,13 @@ impl MarketState {
         self.dirty = true;
     }
 
+    /// Start the round's stats fresh (books are kept), e.g. when a pre-filled round goes live.
+    pub fn reset_round_stats(&mut self) {
+        self.stats = Stats::default();
+        self.trades.clear();
+        self.update_mid_stats();
+    }
+
     /// `ts_ms` is unix milliseconds.
     pub fn record_trade(
         &mut self,
@@ -186,8 +193,29 @@ impl MarketState {
 }
 
 pub struct HubState {
+    /// The round being shown to clients.
     pub markets: Vec<MarketState>,
+    /// The upcoming round, already connected and filling (empty if none staged).
+    pub next: Vec<MarketState>,
     pub upstream: Upstream,
+}
+
+impl HubState {
+    /// Find the market (current or upcoming round) that owns `token`.
+    pub fn market_for_token(&mut self, token: &str) -> Option<(&mut MarketState, Outcome)> {
+        self.markets
+            .iter_mut()
+            .chain(self.next.iter_mut())
+            .find_map(|m| {
+                if m.up_token == token {
+                    Some((m, Outcome::Up))
+                } else if m.down_token == token {
+                    Some((m, Outcome::Down))
+                } else {
+                    None
+                }
+            })
+    }
 }
 
 /// Shared state + broadcast channel of serialized ServerMsg JSON.
@@ -205,6 +233,7 @@ impl Hub {
         Self {
             state: Arc::new(Mutex::new(HubState {
                 markets: COINS.iter().map(|c| MarketState::new(c, start)).collect(),
+                next: Vec::new(),
                 upstream: Upstream::Connecting,
             })),
             tx,
@@ -243,11 +272,42 @@ impl Hub {
         let _ = self.tx.send(self.snapshot_msg());
     }
 
+    /// Stage the upcoming round so its books fill before it starts.
+    /// If nothing is live yet for that round (startup), it goes live immediately.
+    pub fn stage_round(&self, markets: Vec<MarketState>) {
+        let start = markets.first().map_or(0, |m| m.start);
+        if start <= now_secs() {
+            self.install_round(markets);
+        } else {
+            self.state.lock().unwrap().next = markets;
+        }
+    }
+
+    /// Promote the staged round once its start time is reached. Returns true if promoted.
+    fn promote_due(&self) -> bool {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.next.first().is_none_or(|m| m.start > now_secs()) {
+                return false;
+            }
+            st.markets = std::mem::take(&mut st.next);
+            st.markets
+                .iter_mut()
+                .for_each(MarketState::reset_round_stats);
+            st.markets.iter_mut().for_each(|m| m.dirty = false);
+        }
+        let _ = self.tx.send(self.snapshot_msg());
+        true
+    }
+
     /// Every 100ms: emit `market` for dirty markets (coalesced throttle).
     pub async fn run_throttle(self) {
         let mut iv = tokio::time::interval(std::time::Duration::from_millis(100));
         loop {
             iv.tick().await;
+            if self.promote_due() {
+                tracing::info!("round went live with pre-filled books");
+            }
             let msgs: Vec<String> = {
                 let mut st = self.state.lock().unwrap();
                 st.markets
@@ -326,5 +386,32 @@ mod tests {
         m.record_trade(Outcome::Down, TakerSide::Buy, 0.4, 10.0, 1);
         assert_eq!(m.stats.trades, 1);
         assert!((m.stats.volume - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn staged_round_receives_events_and_promotes_with_fresh_stats() {
+        let hub = Hub::new(false);
+        let future = now_secs() + 120;
+        let mut m = MarketState::new("btc", future);
+        m.up_token = "U".into();
+        m.down_token = "D".into();
+        hub.stage_round(vec![m]);
+        {
+            let mut st = hub.state.lock().unwrap();
+            let (m, o) = st.market_for_token("U").expect("staged token found");
+            assert_eq!(o, Outcome::Up);
+            m.up.set_snapshot(&[(0.4, 10.0)], &[(0.42, 5.0)]);
+            m.record_trade(Outcome::Up, TakerSide::Buy, 0.41, 1.0, 1);
+            m.update_mid_stats();
+        }
+        assert!(!hub.promote_due(), "not due before start");
+        hub.state.lock().unwrap().next[0].start = now_secs();
+        assert!(hub.promote_due());
+        let st = hub.state.lock().unwrap();
+        assert!(st.next.is_empty());
+        let m = &st.markets[0];
+        assert_eq!(m.up.to_msg().bids.len(), 1, "book kept");
+        assert_eq!(m.stats.trades, 0, "pre-start trades dropped");
+        assert_eq!(m.stats.open, Some(0.41), "open = mid at go-live");
     }
 }

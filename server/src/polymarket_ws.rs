@@ -9,7 +9,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::book::{Hub, ROUND_SECS, Side, now_secs, round_start};
 use crate::market_lookup;
-use crate::protocol::{Outcome, TakerSide, Upstream};
+use crate::protocol::{TakerSide, Upstream};
 
 const WS_URL: &str = "wss://ws-subscriptions-clob.polymarket.com/ws/market";
 
@@ -68,24 +68,12 @@ pub fn apply_event(hub: &Hub, ev: Value) {
         .unwrap_or("")
         .to_string();
     let mut st = hub.state.lock().unwrap();
-    let find = |markets: &mut Vec<crate::book::MarketState>, id: &str| {
-        markets.iter_mut().enumerate().find_map(|(i, m)| {
-            if m.up_token == id {
-                Some((i, Outcome::Up))
-            } else if m.down_token == id {
-                Some((i, Outcome::Down))
-            } else {
-                None
-            }
-        })
-    };
     match et.as_str() {
         "book" => {
             let Ok(b) = serde_json::from_value::<BookEv>(ev) else {
                 return;
             };
-            if let Some((i, o)) = find(&mut st.markets, &b.asset_id) {
-                let m = &mut st.markets[i];
+            if let Some((m, o)) = st.market_for_token(&b.asset_id) {
                 m.book_mut(o)
                     .set_snapshot(&levels(&b.bids), &levels(&b.asks));
                 m.update_mid_stats();
@@ -96,13 +84,12 @@ pub fn apply_event(hub: &Hub, ev: Value) {
                 return;
             };
             for c in pc.price_changes {
-                if let Some((i, o)) = find(&mut st.markets, &c.asset_id) {
+                if let Some((m, o)) = st.market_for_token(&c.asset_id) {
                     let side = if c.side.eq_ignore_ascii_case("BUY") {
                         Side::Bid
                     } else {
                         Side::Ask
                     };
-                    let m = &mut st.markets[i];
                     m.book_mut(o).set_level(side, num(&c.price), num(&c.size));
                     m.update_mid_stats();
                 }
@@ -112,7 +99,7 @@ pub fn apply_event(hub: &Hub, ev: Value) {
             let Ok(t) = serde_json::from_value::<TradeEv>(ev) else {
                 return;
             };
-            if let Some((i, o)) = find(&mut st.markets, &t.asset_id) {
+            if let Some((m, o)) = st.market_for_token(&t.asset_id) {
                 let ts = t
                     .timestamp
                     .as_deref()
@@ -123,29 +110,44 @@ pub fn apply_event(hub: &Hub, ev: Value) {
                 } else {
                     TakerSide::Buy
                 };
-                st.markets[i].record_trade(o, side, num(&t.price), num(&t.size), ts);
+                m.record_trade(o, side, num(&t.price), num(&t.size), ts);
             }
         }
         _ => {}
     }
 }
 
+/// Open the next round's connection this long before it starts...
+const LEAD_SECS: u64 = 60;
+/// ...and keep the old one this long after it ends, so rounds overlap with no gap.
+const TAIL_SECS: u64 = 15;
+
 /// Run one websocket session until `deadline` (unix secs) or error.
-async fn session(hub: &Hub, tokens: Vec<String>, deadline: u64) -> Result<()> {
+async fn session(hub: &Hub, round: u64, tokens: &[String], deadline: u64) -> Result<()> {
     let (ws, _) = connect_async(WS_URL).await?;
     let (mut tx, mut rx) = ws.split();
     let sub = serde_json::json!({ "assets_ids": tokens, "type": "market" });
     tx.send(Message::Text(sub.to_string().into())).await?;
-    hub.set_status(Upstream::Connected);
-    tracing::info!("upstream connected, subscribed {} tokens", tokens.len());
+    if is_live(round) {
+        hub.set_status(Upstream::Connected);
+    }
+    tracing::info!(
+        "round {round}: connected, subscribed {} tokens",
+        tokens.len()
+    );
 
     let mut ping = tokio::time::interval(Duration::from_secs(10));
     ping.tick().await;
     let wait = deadline.saturating_sub(now_secs());
     let end = tokio::time::sleep(Duration::from_secs(wait));
     tokio::pin!(end);
-    let mut logged = 0;
+    let mut was_live = is_live(round);
     loop {
+        // Report "connected" once a pre-opened round goes live.
+        if !was_live && is_live(round) {
+            was_live = true;
+            hub.set_status(Upstream::Connected);
+        }
         tokio::select! {
             _ = &mut end => return Ok(()),
             _ = ping.tick() => tx.send(Message::Text("PING".into())).await?,
@@ -156,10 +158,6 @@ async fn session(hub: &Hub, tokens: Vec<String>, deadline: u64) -> Result<()> {
                     Some(Err(e)) => return Err(e.into()),
                     Some(Ok(Message::Text(t))) => {
                         if t.as_str() == "PONG" { continue; }
-                        if logged < 3 {
-                            logged += 1;
-                            tracing::debug!("raw: {}", &t.as_str()[..t.len().min(300)]);
-                        }
                         match serde_json::from_str::<Value>(&t) {
                             Ok(Value::Array(a)) => a.into_iter().for_each(|e| apply_event(hub, e)),
                             Ok(v @ Value::Object(_)) => apply_event(hub, v),
@@ -175,55 +173,71 @@ async fn session(hub: &Hub, tokens: Vec<String>, deadline: u64) -> Result<()> {
     }
 }
 
+/// True while `round` is the round currently being shown.
+fn is_live(round: u64) -> bool {
+    round_start(now_secs()) == round
+}
+
+/// Keep one round's connection up (reconnecting on errors) until round end + TAIL_SECS.
+async fn round_task(hub: Hub, round: u64, tokens: Vec<String>) {
+    let deadline = round + ROUND_SECS + TAIL_SECS;
+    let mut backoff = Duration::from_secs(1);
+    while now_secs() < deadline {
+        match session(&hub, round, &tokens, deadline).await {
+            Ok(()) => break,
+            Err(e) => {
+                tracing::warn!("round {round}: upstream error: {e:#}; reconnecting in {backoff:?}");
+                if is_live(round) {
+                    hub.set_status(Upstream::Down);
+                }
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(10));
+            }
+        }
+    }
+    tracing::info!("round {round}: closed");
+}
+
+/// Each round gets its own connection, opened LEAD_SECS before it starts and closed
+/// TAIL_SECS after it ends. The next round's books fill in the background and go live
+/// (already populated) exactly at the round boundary.
 pub async fn run(hub: Hub) {
     let http = market_lookup::client();
-    let mut backoff = Duration::from_secs(1);
-    let mut current: Option<u64> = None;
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut next = round_start(now_secs());
+    hub.set_status(Upstream::Connecting);
     loop {
-        let start = round_start(now_secs());
-        if current != Some(start) {
-            hub.set_status(Upstream::Connecting);
-            match market_lookup::lookup_round(&http, start).await {
-                Ok(markets) => {
-                    tracing::info!(
-                        "round {start}: {}",
-                        markets
-                            .iter()
-                            .map(|m| m.title.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" | ")
-                    );
-                    hub.install_round(markets);
-                    current = Some(start);
-                }
-                Err(e) => {
-                    tracing::error!("lookup failed: {e:#}");
-                    hub.set_status(Upstream::Down);
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(Duration::from_secs(30));
-                    continue;
-                }
-            }
+        // Skip rounds that are already over (e.g. after a long lookup outage).
+        if next + ROUND_SECS <= now_secs() {
+            next = round_start(now_secs());
         }
-        let tokens: Vec<String> = {
-            let st = hub.state.lock().unwrap();
-            st.markets
-                .iter()
-                .flat_map(|m| [m.up_token.clone(), m.down_token.clone()])
-                .collect()
-        };
-        hub.set_status(Upstream::Connecting);
-        match session(&hub, tokens, start + ROUND_SECS).await {
-            Ok(()) => {
-                backoff = Duration::from_secs(1);
-                tracing::info!("round {start} ended, rolling over");
+        match market_lookup::lookup_round(&http, next).await {
+            Ok(markets) => {
+                tracing::info!(
+                    "round {next}: {}",
+                    markets
+                        .iter()
+                        .map(|m| m.title.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                );
+                let tokens = markets
+                    .iter()
+                    .flat_map(|m| [m.up_token.clone(), m.down_token.clone()])
+                    .collect();
+                hub.stage_round(markets);
+                tasks.spawn(round_task(hub.clone(), next, tokens));
             }
             Err(e) => {
-                tracing::warn!("upstream error: {e:#}; reconnecting in {backoff:?}");
-                hub.set_status(Upstream::Down);
-                tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(30));
+                tracing::error!("round {next}: lookup failed, skipping: {e:#}");
+                if is_live(next) {
+                    hub.set_status(Upstream::Down);
+                }
             }
         }
+        while tasks.try_join_next().is_some() {}
+        next += ROUND_SECS;
+        let wake = next.saturating_sub(LEAD_SECS);
+        tokio::time::sleep(Duration::from_secs(wake.saturating_sub(now_secs()))).await;
     }
 }
