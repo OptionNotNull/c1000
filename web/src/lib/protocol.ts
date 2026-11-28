@@ -21,11 +21,13 @@ export interface MarketStats {
   trades: number
 }
 
-export interface LastTrade {
+export interface Trade {
+  id: number // increasing within a round
   outcome: 'up' | 'down'
-  price: number
-  size: number
-  ts: number
+  side: 'buy' | 'sell' // taker side
+  price: number // 0..1
+  size: number // shares
+  ts: number // unix ms
 }
 
 export interface Market {
@@ -37,7 +39,7 @@ export interface Market {
   up: Book
   down: Book
   stats: MarketStats
-  lastTrade: LastTrade | null
+  trades: Trade[] // newest first, max 60
 }
 
 export type Upstream = 'connected' | 'connecting' | 'down'

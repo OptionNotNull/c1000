@@ -96,7 +96,7 @@ body {
   height: 100%;
 }
 .grid-focus {
-  grid-template-columns: minmax(760px, 1fr);
+  grid-template-columns: minmax(640px, 1fr) 480px;
 }
 
 .panel {
@@ -215,7 +215,7 @@ body {
   border-bottom: 1px solid var(--line);
 }
 .panel.focused .stats {
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(9, 1fr);
 }
 .stat {
   display: flex;
@@ -375,4 +375,71 @@ body {
 .ratio-b {
   height: 100%;
   background: var(--ratio-b);
+}
+
+.trades {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.trades-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.trades-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.trades-table th {
+  position: sticky;
+  top: 0;
+  font: 600 12px var(--sans);
+  color: var(--dim);
+  background: var(--head);
+  padding: 4px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line2);
+}
+.trades-table th:first-child,
+.trades-table td:first-child {
+  text-align: left;
+}
+.trades-table td {
+  height: 26px;
+  padding: 0 8px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line2);
+}
+.trades-table td.side-k {
+  text-align: center;
+}
+.trades-table th:nth-child(2) {
+  text-align: center;
+}
+.t-chg {
+  font-size: 11px;
+}
+.t-sz {
+  color: var(--warn);
+}
+.trades-table tr.waiting td {
+  text-align: center;
+  color: var(--dim);
+  font-family: var(--sans);
+  height: 60px;
+}
+.trade-row {
+  animation: flash 0.8s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .trade-row {
+    animation: none;
+  }
 }
