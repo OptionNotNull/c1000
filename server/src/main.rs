@@ -25,8 +25,11 @@ struct Cli {
     /// Generate fake books instead of connecting to Polymarket
     #[arg(long)]
     mock: bool,
-    #[arg(long, default_value_t = 8080)]
+    #[arg(long, env = "PORT", default_value_t = 8080)]
     port: u16,
+    /// Serve the built web app from this directory (production). Unset in dev (Vite serves it).
+    #[arg(long, env = "C1000_STATIC")]
+    static_dir: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
@@ -46,11 +49,15 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(polymarket_ws::run(hub.clone()));
     }
 
-    let app = Router::new()
+    let mut app = Router::new()
         .route("/ws", get(ws_handler))
         .route("/health", get(|| async { "ok" }))
         .layer(CorsLayer::permissive())
         .with_state(hub);
+    if let Some(dir) = &cli.static_dir {
+        tracing::info!("serving web app from {}", dir.display());
+        app = app.fallback_service(tower_http::services::ServeDir::new(dir));
+    }
 
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], cli.port));
     tracing::info!("listening on {addr} (mock={})", cli.mock);
