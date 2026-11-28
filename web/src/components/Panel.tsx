@@ -15,9 +15,6 @@ interface Props {
 export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Props) {
   const open = market?.stats.open ?? null
   const upMid = mid(market?.up)
-  const t = tone(upMid, open)
-  const diff = upMid != null && open != null ? upMid - open : null
-  const pct = diff != null && open ? (diff / open) * 100 : null
   const rowH = focused ? 26 : 22
   const loading = market == null
 
@@ -34,13 +31,13 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
       <header className="panel-head">
         <span className="sym">{coin.toUpperCase()}</span>
         <span className="tag">5m</span>
-        <span className={`px-big num ${t}`}>{upMid == null ? '–' : `${cents(upMid)}¢`}</span>
-        {diff != null && (
-          <span className={`chg num ${t}`}>
-            {diff > 0 ? '▲' : diff < 0 ? '▼' : '■'} {centsSigned(diff)} (
-            {Math.abs(pct ?? 0).toFixed(1)}%)
-          </span>
-        )}
+        <Side label="UP" cls="up" price={upMid} open={open} />
+        <Side
+          label="DOWN"
+          cls="down"
+          price={upMid == null ? null : 1 - upMid}
+          open={open == null ? null : 1 - open}
+        />
         <span className="spacer" />
         <Countdown end={market?.end} />
       </header>
@@ -59,3 +56,21 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
     </section>
   )
 })
+
+function Side(props: { label: string; cls: string; price: number | null; open: number | null }) {
+  const { label, cls, price, open } = props
+  const d = price != null && open != null ? price - open : null
+  const t = tone(price, open)
+  return (
+    <span className="side">
+      <span className={`side-k ${cls}`}>{label}</span>
+      <span className="px-big num">{price == null ? '–' : `${cents(price)}¢`}</span>
+      {d != null && (
+        <span className={`chg num ${t}`}>
+          {d > 0 ? '▲' : d < 0 ? '▼' : ''}
+          {centsSigned(d)}
+        </span>
+      )}
+    </span>
+  )
+}

@@ -138,10 +138,27 @@ body {
   line-height: 14px;
   align-self: center;
 }
+.side {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-left: 8px;
+}
+.side + .side {
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.side-k {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.panel.focused .side-k {
+  font-size: 13px;
+}
 .px-big {
   font-weight: 600;
   font-size: 14px;
-  margin-left: 4px;
 }
 .chg {
   font-size: 11px;
