@@ -1,0 +1,90 @@
+mod book;
+mod market_lookup;
+mod mock;
+mod polymarket_ws;
+mod protocol;
+
+use axum::{
+    Router,
+    extract::{
+        State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    response::IntoResponse,
+    routing::get,
+};
+use clap::Parser;
+use tokio::sync::broadcast::error::RecvError;
+use tower_http::cors::CorsLayer;
+
+use book::Hub;
+
+#[derive(Parser)]
+#[command(about = "Polymarket 5m Up/Down order book relay")]
+struct Cli {
+    /// Generate fake books instead of connecting to Polymarket
+    #[arg(long)]
+    mock: bool,
+    #[arg(long, default_value_t = 8080)]
+    port: u16,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let cli = Cli::parse();
+    let hub = Hub::new(cli.mock);
+
+    tokio::spawn(hub.clone().run_throttle());
+    if cli.mock {
+        tokio::spawn(mock::run(hub.clone()));
+    } else {
+        tokio::spawn(polymarket_ws::run(hub.clone()));
+    }
+
+    let app = Router::new()
+        .route("/ws", get(ws_handler))
+        .route("/health", get(|| async { "ok" }))
+        .layer(CorsLayer::permissive())
+        .with_state(hub);
+
+    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], cli.port));
+    tracing::info!("listening on {addr} (mock={})", cli.mock);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, State(hub): State<Hub>) -> impl IntoResponse {
+    ws.on_upgrade(move |s| client(s, hub))
+}
+
+async fn client(mut sock: WebSocket, hub: Hub) {
+    // Subscribe before building the snapshot so nothing is missed.
+    let mut rx = hub.tx.subscribe();
+    for m in [hub.status_msg(), hub.snapshot_msg()] {
+        if sock.send(Message::Text(m.into())).await.is_err() {
+            return;
+        }
+    }
+    loop {
+        tokio::select! {
+            r = rx.recv() => match r {
+                Ok(m) => if sock.send(Message::Text(m.into())).await.is_err() { return },
+                Err(RecvError::Lagged(_)) => {
+                    // Slow client: resync with a full snapshot.
+                    if sock.send(Message::Text(hub.snapshot_msg().into())).await.is_err() { return }
+                }
+                Err(RecvError::Closed) => return,
+            },
+            m = sock.recv() => match m {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                _ => {}
+            },
+        }
+    }
+}

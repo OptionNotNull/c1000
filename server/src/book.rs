@@ -1,0 +1,314 @@
+//! Order book + per-round market state, and the shared hub.
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::broadcast;
+
+use crate::protocol::*;
+
+pub const COINS: [&str; 4] = ["btc", "eth", "sol", "xrp"];
+pub const ROUND_SECS: u64 = 300;
+pub const MAX_LEVELS: usize = 15;
+const SCALE: f64 = 10_000.0;
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+pub fn round_start(now: u64) -> u64 {
+    now - now % ROUND_SECS
+}
+
+fn key(price: f64) -> u32 {
+    (price * SCALE).round() as u32
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Book {
+    /// price key (price*10000) -> size
+    pub bids: BTreeMap<u32, f64>,
+    pub asks: BTreeMap<u32, f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Bid,
+    Ask,
+}
+
+impl Book {
+    pub fn set_snapshot(&mut self, bids: &[(f64, f64)], asks: &[(f64, f64)]) {
+        self.bids.clear();
+        self.asks.clear();
+        for &(p, s) in bids {
+            self.set_level(Side::Bid, p, s);
+        }
+        for &(p, s) in asks {
+            self.set_level(Side::Ask, p, s);
+        }
+    }
+
+    pub fn set_level(&mut self, side: Side, price: f64, size: f64) {
+        let map = match side {
+            Side::Bid => &mut self.bids,
+            Side::Ask => &mut self.asks,
+        };
+        let k = key(price);
+        if size <= 0.0 {
+            map.remove(&k);
+        } else {
+            map.insert(k, size);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn best_bid(&self) -> Option<f64> {
+        self.bids.keys().next_back().map(|&k| k as f64 / SCALE)
+    }
+
+    #[cfg(test)]
+    pub fn best_ask(&self) -> Option<f64> {
+        self.asks.keys().next().map(|&k| k as f64 / SCALE)
+    }
+
+    pub fn mid(&self) -> Option<f64> {
+        let b = *self.bids.keys().next_back()? as f64;
+        let a = *self.asks.keys().next()? as f64;
+        Some(((a + b) / 2.0).round() / SCALE)
+    }
+
+    pub fn to_msg(&self) -> BookMsg {
+        let lvl = |(&k, &s): (&u32, &f64)| Level {
+            price: k as f64 / SCALE,
+            size: s,
+        };
+        BookMsg {
+            bids: self.bids.iter().rev().take(MAX_LEVELS).map(lvl).collect(),
+            asks: self.asks.iter().take(MAX_LEVELS).map(lvl).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MarketState {
+    pub coin: String,
+    pub title: String,
+    pub slug: String,
+    pub start: u64,
+    pub up_token: String,
+    pub down_token: String,
+    pub up: Book,
+    pub down: Book,
+    pub stats: Stats,
+    pub last_trade: Option<LastTrade>,
+    pub dirty: bool,
+}
+
+impl MarketState {
+    pub fn new(coin: &str, start: u64) -> Self {
+        Self {
+            coin: coin.to_string(),
+            title: String::new(),
+            slug: format!("{coin}-updown-5m-{start}"),
+            start,
+            up_token: String::new(),
+            down_token: String::new(),
+            up: Book::default(),
+            down: Book::default(),
+            stats: Stats::default(),
+            last_trade: None,
+            dirty: false,
+        }
+    }
+
+    pub fn book_mut(&mut self, o: Outcome) -> &mut Book {
+        match o {
+            Outcome::Up => &mut self.up,
+            Outcome::Down => &mut self.down,
+        }
+    }
+
+    /// Update open/high/low from current Up mid. Call after any book change.
+    pub fn update_mid_stats(&mut self) {
+        if let Some(m) = self.up.mid() {
+            let s = &mut self.stats;
+            s.open.get_or_insert(m);
+            s.high = Some(s.high.map_or(m, |h| h.max(m)));
+            s.low = Some(s.low.map_or(m, |l| l.min(m)));
+        }
+        self.dirty = true;
+    }
+
+    pub fn record_trade(&mut self, outcome: Outcome, price: f64, size: f64, ts: u64) {
+        self.stats.volume += price * size;
+        self.stats.trades += 1;
+        self.last_trade = Some(LastTrade {
+            outcome,
+            price,
+            size,
+            ts,
+        });
+        self.dirty = true;
+    }
+
+    pub fn to_msg(&self) -> MarketMsg {
+        MarketMsg {
+            coin: self.coin.clone(),
+            title: self.title.clone(),
+            slug: self.slug.clone(),
+            start: self.start,
+            end: self.start + ROUND_SECS,
+            up: self.up.to_msg(),
+            down: self.down.to_msg(),
+            stats: self.stats.clone(),
+            last_trade: self.last_trade.clone(),
+        }
+    }
+}
+
+pub struct HubState {
+    pub markets: Vec<MarketState>,
+    pub upstream: Upstream,
+}
+
+/// Shared state + broadcast channel of serialized ServerMsg JSON.
+#[derive(Clone)]
+pub struct Hub {
+    pub state: Arc<Mutex<HubState>>,
+    pub tx: broadcast::Sender<String>,
+    pub mock: bool,
+}
+
+impl Hub {
+    pub fn new(mock: bool) -> Self {
+        let start = round_start(now_secs());
+        let (tx, _) = broadcast::channel(1024);
+        Self {
+            state: Arc::new(Mutex::new(HubState {
+                markets: COINS.iter().map(|c| MarketState::new(c, start)).collect(),
+                upstream: Upstream::Connecting,
+            })),
+            tx,
+            mock,
+        }
+    }
+
+    pub fn snapshot_msg(&self) -> String {
+        let st = self.state.lock().unwrap();
+        ServerMsg::Snapshot {
+            markets: st.markets.iter().map(|m| m.to_msg()).collect(),
+        }
+        .to_json()
+    }
+
+    pub fn status_msg(&self) -> String {
+        let st = self.state.lock().unwrap();
+        ServerMsg::Status {
+            upstream: st.upstream,
+            mock: self.mock,
+        }
+        .to_json()
+    }
+
+    pub fn set_status(&self, s: Upstream) {
+        self.state.lock().unwrap().upstream = s;
+        let _ = self.tx.send(self.status_msg());
+    }
+
+    /// Replace all markets (new round) and broadcast a snapshot.
+    pub fn install_round(&self, markets: Vec<MarketState>) {
+        {
+            let mut st = self.state.lock().unwrap();
+            st.markets = markets;
+        }
+        let _ = self.tx.send(self.snapshot_msg());
+    }
+
+    /// Every 100ms: emit `market` for dirty markets (coalesced throttle).
+    pub async fn run_throttle(self) {
+        let mut iv = tokio::time::interval(std::time::Duration::from_millis(100));
+        loop {
+            iv.tick().await;
+            let msgs: Vec<String> = {
+                let mut st = self.state.lock().unwrap();
+                st.markets
+                    .iter_mut()
+                    .filter(|m| m.dirty)
+                    .map(|m| {
+                        m.dirty = false;
+                        ServerMsg::Market {
+                            market: Box::new(m.to_msg()),
+                        }
+                        .to_json()
+                    })
+                    .collect()
+            };
+            for m in msgs {
+                let _ = self.tx.send(m);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_sorted_and_truncated() {
+        let mut b = Book::default();
+        let bids: Vec<_> = (1..=30).map(|i| (i as f64 / 100.0, 10.0)).collect();
+        let asks: Vec<_> = (31..=60).map(|i| (i as f64 / 100.0, 5.0)).collect();
+        b.set_snapshot(&bids, &asks);
+        let m = b.to_msg();
+        assert_eq!(m.bids.len(), MAX_LEVELS);
+        assert_eq!(m.asks.len(), MAX_LEVELS);
+        assert_eq!(m.bids[0].price, 0.30);
+        assert!(m.bids.windows(2).all(|w| w[0].price > w[1].price));
+        assert_eq!(m.asks[0].price, 0.31);
+        assert!(m.asks.windows(2).all(|w| w[0].price < w[1].price));
+    }
+
+    #[test]
+    fn level_update_and_remove() {
+        let mut b = Book::default();
+        b.set_snapshot(&[(0.5, 100.0)], &[(0.52, 50.0)]);
+        b.set_level(Side::Bid, 0.51, 20.0);
+        assert_eq!(b.best_bid(), Some(0.51));
+        b.set_level(Side::Bid, 0.51, 0.0);
+        assert_eq!(b.best_bid(), Some(0.5));
+        b.set_level(Side::Ask, 0.52, 75.0);
+        assert_eq!(b.to_msg().asks[0].size, 75.0);
+        assert_eq!(b.best_ask(), Some(0.52));
+        assert_eq!(b.mid(), Some(0.51));
+    }
+
+    #[test]
+    fn float_key_stability() {
+        let mut b = Book::default();
+        b.set_level(Side::Ask, 0.1 + 0.2, 1.0); // 0.30000000000000004
+        b.set_level(Side::Ask, 0.3, 2.0);
+        assert_eq!(b.asks.len(), 1);
+        assert_eq!(b.to_msg().asks[0].price, 0.3);
+    }
+
+    #[test]
+    fn stats_and_trades() {
+        let mut m = MarketState::new("btc", 0);
+        m.up.set_snapshot(&[(0.48, 1.0)], &[(0.52, 1.0)]);
+        m.update_mid_stats();
+        m.up.set_level(Side::Bid, 0.56, 1.0);
+        m.up.set_level(Side::Ask, 0.52, 0.0);
+        m.up.set_level(Side::Ask, 0.58, 1.0);
+        m.update_mid_stats();
+        assert_eq!(m.stats.open, Some(0.5));
+        assert_eq!(m.stats.high, Some(0.57));
+        assert_eq!(m.stats.low, Some(0.5));
+        m.record_trade(Outcome::Down, 0.4, 10.0, 1);
+        assert_eq!(m.stats.trades, 1);
+        assert!((m.stats.volume - 4.0).abs() < 1e-9);
+    }
+}
