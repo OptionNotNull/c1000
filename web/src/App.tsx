@@ -50,11 +50,13 @@ export default function App() {
   const live = liveState(feed)
   return (
     <div className="app">
-      <div className="topbar">
-        <span className="title">Polymarket · Order Book</span>
-        <span className={`live ${live.cls}`} title={live.label} aria-label={live.label} />
-        {feed.mock && <span className="tag">mock</span>}
-      </div>
+      {live.cls !== 'ok' && (
+        <div className={`conn ${live.cls}`} role="status">
+          <i />
+          {live.label}
+          {feed.mock && ' · mock'}
+        </div>
+      )}
       <main className="scroll">
         <Grid markets={feed.markets} focus={focus} onFocus={setFocus} />
       </main>

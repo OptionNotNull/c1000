@@ -18,7 +18,7 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
   const t = tone(upMid, open)
   const diff = upMid != null && open != null ? upMid - open : null
   const pct = diff != null && open ? (diff / open) * 100 : null
-  const levels = focused ? 15 : 6
+  const rowH = focused ? 26 : 22
   const loading = market == null
 
   return (
@@ -26,7 +26,6 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
       className={`panel ${focused ? 'focused' : ''}`}
       tabIndex={0}
       aria-label={`${coin.toUpperCase()} 5m market`}
-      title={market?.title}
       onClick={() => !focused && onFocus(coin)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !focused) onFocus(coin)
@@ -48,12 +47,12 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
       <RoundProgress start={market?.start} end={market?.end} />
       <Stats market={market} />
       <div className="books">
-        <Book side="up" book={market?.up} ref0={open} levels={levels} loading={loading} />
+        <Book side="up" book={market?.up} ref0={open} rowH={rowH} loading={loading} />
         <Book
           side="down"
           book={market?.down}
           ref0={open == null ? null : 1 - open}
-          levels={levels}
+          rowH={rowH}
           loading={loading}
         />
       </div>

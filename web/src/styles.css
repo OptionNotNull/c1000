@@ -15,6 +15,7 @@
   --flash: rgba(255, 200, 0, 0.35);
   --best: #f1f3f7;
   --warn: #c98a00;
+  --freq: #5b5fd6;
   --blue: #2f6fd6;
   --sans: 'IBM Plex Sans', system-ui, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, monospace;
@@ -57,61 +58,45 @@ body {
   flex-direction: column;
   height: 100%;
 }
-.topbar {
+.conn {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
   background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
 }
-.title {
-  font-weight: 600;
-  font-size: 13px;
-}
-.live {
-  width: 8px;
-  height: 8px;
+.conn i {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--down);
-}
-.live.ok {
-  background: var(--up);
-  animation: pulse 1.6s ease-out infinite;
-}
-.live.warn {
   background: var(--warn);
 }
-@keyframes pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(15, 157, 88, 0.5);
-  }
-  100% {
-    box-shadow: 0 0 0 6px rgba(15, 157, 88, 0);
-  }
+.conn.down i {
+  background: var(--down);
 }
 
 .scroll {
   flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 .grid {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 360px;
+  grid-template-columns: repeat(4, minmax(320px, 1fr));
   gap: 1px;
   background: var(--line);
-  width: max-content;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  min-height: 100%;
+  height: 100%;
 }
 .grid-focus {
-  grid-auto-columns: 1fr;
-  width: 100%;
-  min-width: 760px;
-  border-right: 0;
+  grid-template-columns: minmax(760px, 1fr);
 }
 
 .panel {
@@ -119,6 +104,12 @@ body {
   cursor: pointer;
   outline: none;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.panel:not(.focused):hover .sym {
+  text-decoration: underline;
 }
 .panel:focus-visible {
   box-shadow: inset 0 0 0 2px var(--blue);
@@ -139,12 +130,13 @@ body {
   font-size: 14px;
 }
 .tag {
-  font-size: 10px;
-  color: var(--dim);
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  padding: 0 3px;
+  font: 600 10px var(--mono);
+  color: var(--freq);
+  border: 1px solid var(--freq);
+  border-radius: 3px;
+  padding: 0 4px;
   line-height: 14px;
+  align-self: center;
 }
 .px-big {
   font-weight: 600;
@@ -224,8 +216,21 @@ body {
 }
 
 .books {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.book {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.book-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 .panel.focused .books {
   flex-direction: row;
@@ -267,37 +272,33 @@ body {
   font-size: 14px;
 }
 .book-table th {
-  font-weight: 500;
-  font-size: 10px;
+  font: 600 12px var(--sans);
   color: var(--dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--line);
-  text-align: right;
+  background: var(--head);
+  padding: 4px 0;
+  text-align: center;
+  border-bottom: 1px solid var(--line2);
+  border-right: 1px solid var(--line2);
 }
-.book-table th:nth-child(2) {
-  text-align: right;
-}
-.book-table th:nth-child(3) {
-  text-align: left;
+.book-table th:last-child {
+  border-right: 0;
 }
 .book-table td {
-  height: 21px;
+  height: 22px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--line2);
+  border-right: 1px solid var(--line2);
   text-align: right;
   white-space: nowrap;
   overflow: hidden;
 }
+.book-table td:last-child {
+  border-right: 0;
+}
 .panel.focused .book-table td {
-  height: 25px;
+  height: 26px;
 }
-.book-table td.px:nth-child(3) {
-  text-align: left;
-}
-.book-table td.px:nth-child(2) {
-  border-right: 1px solid var(--line2);
+.book-table td.px {
+  text-align: center;
 }
 .book-table tr.best td {
   background: var(--best);
@@ -338,17 +339,20 @@ body {
 }
 .book-table tfoot td {
   border-bottom: 0;
-  color: var(--dim);
-  font-size: 11px;
-  background: var(--head);
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+  background: var(--panel);
 }
 .book-table tfoot td:last-child {
   text-align: left;
 }
 .ratio {
-  height: 4px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
   background: var(--ratio-a);
   display: flex;
+  gap: 2px;
 }
 .ratio-b {
   height: 100%;
