@@ -1,0 +1,356 @@
+:root {
+  --bg: #eef0f4;
+  --panel: #ffffff;
+  --line: #dde1e8;
+  --line2: #e9ecf1;
+  --head: #f5f6f9;
+  --fg: #1b1f27;
+  --dim: #6b7383;
+  --up: #0f9d58;
+  --down: #d93a3a;
+  --bar-bid: rgba(217, 58, 58, 0.55);
+  --bar-ask: rgba(15, 157, 88, 0.55);
+  --ratio-b: #2f6fd6;
+  --ratio-a: #7a5fd6;
+  --flash: rgba(255, 200, 0, 0.35);
+  --best: #f1f3f7;
+  --warn: #c98a00;
+  --blue: #2f6fd6;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.35 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+.num,
+.countdown,
+.book-table td {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.up {
+  color: var(--up);
+}
+.down {
+  color: var(--down);
+}
+.dim {
+  color: var(--dim);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.title {
+  font-weight: 600;
+  font-size: 13px;
+}
+.live {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--down);
+}
+.live.ok {
+  background: var(--up);
+  animation: pulse 1.6s ease-out infinite;
+}
+.live.warn {
+  background: var(--warn);
+}
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(15, 157, 88, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(15, 157, 88, 0);
+  }
+}
+
+.scroll {
+  flex: 1;
+  overflow: auto;
+}
+.grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 360px;
+  gap: 1px;
+  background: var(--line);
+  width: max-content;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.grid-focus {
+  grid-auto-columns: 1fr;
+  width: 100%;
+  min-width: 760px;
+  border-right: 0;
+}
+
+.panel {
+  background: var(--panel);
+  cursor: pointer;
+  outline: none;
+  min-width: 0;
+}
+.panel:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+.panel.focused {
+  cursor: default;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 10px 6px;
+  white-space: nowrap;
+}
+.sym {
+  font-weight: 700;
+  font-size: 14px;
+}
+.tag {
+  font-size: 10px;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0 3px;
+  line-height: 14px;
+}
+.px-big {
+  font-weight: 600;
+  font-size: 14px;
+  margin-left: 4px;
+}
+.chg {
+  font-size: 11px;
+}
+.spacer {
+  flex: 1;
+}
+.countdown {
+  font-size: 12px;
+}
+.countdown.warn {
+  color: var(--warn);
+}
+.countdown.crit {
+  color: var(--down);
+}
+.panel.focused .panel-head {
+  font-size: 20px;
+  padding: 10px 14px 8px;
+  gap: 10px;
+}
+.panel.focused .sym,
+.panel.focused .px-big {
+  font-size: 20px;
+}
+.panel.focused .chg,
+.panel.focused .countdown {
+  font-size: 15px;
+}
+.panel.focused .tag {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.progress {
+  height: 3px;
+  background: var(--line2);
+}
+.progress-fill {
+  height: 100%;
+  background: var(--blue);
+  transition: width 1s linear;
+}
+.progress-fill.warn {
+  background: var(--warn);
+}
+.progress-fill.crit {
+  background: var(--down);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--line);
+}
+.panel.focused .stats {
+  grid-template-columns: repeat(6, 1fr);
+}
+.stat {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 10px;
+  border-top: 1px solid var(--line2);
+  font-size: 12px;
+}
+.stat-k {
+  color: var(--dim);
+}
+.panel.focused .stat {
+  font-size: 14px;
+  padding: 5px 14px;
+}
+
+.books {
+  display: flex;
+  flex-direction: column;
+}
+.panel.focused .books {
+  flex-direction: row;
+  gap: 1px;
+  background: var(--line);
+}
+.panel.focused .book {
+  flex: 1;
+  background: var(--panel);
+}
+.book-label {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--head);
+  border-bottom: 1px solid var(--line);
+}
+.book + .book .book-label {
+  border-top: 1px solid var(--line);
+}
+.panel.focused .book + .book .book-label {
+  border-top: 0;
+}
+.panel.focused .book-label {
+  font-size: 13px;
+  padding: 6px 14px;
+}
+
+.book-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+}
+.panel.focused .book-table {
+  font-size: 14px;
+}
+.book-table th {
+  font-weight: 500;
+  font-size: 10px;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.book-table th:nth-child(2) {
+  text-align: right;
+}
+.book-table th:nth-child(3) {
+  text-align: left;
+}
+.book-table td {
+  height: 21px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line2);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.panel.focused .book-table td {
+  height: 25px;
+}
+.book-table td.px:nth-child(3) {
+  text-align: left;
+}
+.book-table td.px:nth-child(2) {
+  border-right: 1px solid var(--line2);
+}
+.book-table tr.best td {
+  background: var(--best);
+  font-weight: 600;
+}
+.book-table td.sz {
+  position: relative;
+}
+.sz-n {
+  position: relative;
+}
+.bar {
+  position: absolute;
+  bottom: 2px;
+  height: 2px;
+}
+.bar-bid {
+  right: 0;
+  background: var(--bar-bid);
+}
+.bar-ask {
+  left: 0;
+  background: var(--bar-ask);
+}
+.book-table td.flash {
+  animation: flash 0.6s ease-out;
+}
+@keyframes flash {
+  from {
+    background-color: var(--flash);
+  }
+}
+.book-table tr.waiting td {
+  text-align: center;
+  color: var(--dim);
+  font-family: var(--sans);
+  font-size: 12px;
+}
+.book-table tfoot td {
+  border-bottom: 0;
+  color: var(--dim);
+  font-size: 11px;
+  background: var(--head);
+}
+.book-table tfoot td:last-child {
+  text-align: left;
+}
+.ratio {
+  height: 4px;
+  background: var(--ratio-a);
+  display: flex;
+}
+.ratio-b {
+  height: 100%;
+  background: var(--ratio-b);
+}
