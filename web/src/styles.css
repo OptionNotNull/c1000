@@ -111,9 +111,6 @@ body {
 .panel:not(.focused):hover .sym {
   text-decoration: underline;
 }
-.panel:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--blue);
-}
 .panel.focused {
   cursor: default;
 }
