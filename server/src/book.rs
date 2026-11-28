@@ -9,6 +9,8 @@ use crate::protocol::*;
 pub const COINS: [&str; 4] = ["btc", "eth", "sol", "xrp"];
 pub const ROUND_SECS: u64 = 300;
 pub const MAX_LEVELS: usize = 50;
+/// Recent trades kept and sent per market.
+pub const MAX_TRADES: usize = 60;
 const SCALE: f64 = 10_000.0;
 
 pub fn now_secs() -> u64 {
@@ -103,7 +105,8 @@ pub struct MarketState {
     pub up: Book,
     pub down: Book,
     pub stats: Stats,
-    pub last_trade: Option<LastTrade>,
+    pub trades: std::collections::VecDeque<Trade>,
+    pub trade_seq: u64,
     pub dirty: bool,
 }
 
@@ -119,7 +122,8 @@ impl MarketState {
             up: Book::default(),
             down: Book::default(),
             stats: Stats::default(),
-            last_trade: None,
+            trades: Default::default(),
+            trade_seq: 0,
             dirty: false,
         }
     }
@@ -142,15 +146,27 @@ impl MarketState {
         self.dirty = true;
     }
 
-    pub fn record_trade(&mut self, outcome: Outcome, price: f64, size: f64, ts: u64) {
+    /// `ts_ms` is unix milliseconds.
+    pub fn record_trade(
+        &mut self,
+        outcome: Outcome,
+        side: TakerSide,
+        price: f64,
+        size: f64,
+        ts_ms: u64,
+    ) {
         self.stats.volume += price * size;
         self.stats.trades += 1;
-        self.last_trade = Some(LastTrade {
+        self.trade_seq += 1;
+        self.trades.push_front(Trade {
+            id: self.trade_seq,
             outcome,
+            side,
             price,
             size,
-            ts,
+            ts: ts_ms,
         });
+        self.trades.truncate(MAX_TRADES);
         self.dirty = true;
     }
 
@@ -164,7 +180,7 @@ impl MarketState {
             up: self.up.to_msg(),
             down: self.down.to_msg(),
             stats: self.stats.clone(),
-            last_trade: self.last_trade.clone(),
+            trades: self.trades.iter().cloned().collect(),
         }
     }
 }
@@ -307,7 +323,7 @@ mod tests {
         assert_eq!(m.stats.open, Some(0.5));
         assert_eq!(m.stats.high, Some(0.57));
         assert_eq!(m.stats.low, Some(0.5));
-        m.record_trade(Outcome::Down, 0.4, 10.0, 1);
+        m.record_trade(Outcome::Down, TakerSide::Buy, 0.4, 10.0, 1);
         assert_eq!(m.stats.trades, 1);
         assert!((m.stats.volume - 4.0).abs() < 1e-9);
     }

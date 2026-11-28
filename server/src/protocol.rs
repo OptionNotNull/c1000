@@ -29,9 +29,19 @@ pub enum Outcome {
     Down,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TakerSide {
+    Buy,
+    Sell,
+}
+
+/// One executed trade. `ts` is unix **milliseconds**.
 #[derive(Debug, Clone, Serialize)]
-pub struct LastTrade {
+pub struct Trade {
+    pub id: u64,
     pub outcome: Outcome,
+    pub side: TakerSide,
     pub price: f64,
     pub size: f64,
     pub ts: u64,
@@ -48,7 +58,8 @@ pub struct MarketMsg {
     pub up: BookMsg,
     pub down: BookMsg,
     pub stats: Stats,
-    pub last_trade: Option<LastTrade>,
+    /// Most recent trades this round, newest first (max MAX_TRADES).
+    pub trades: Vec<Trade>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

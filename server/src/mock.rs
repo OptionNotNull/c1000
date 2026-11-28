@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use crate::book::{Book, COINS, Hub, MarketState, Side, now_secs, round_start};
-use crate::protocol::{Outcome, Upstream};
+use crate::protocol::{Outcome, TakerSide, Upstream};
 
 /// Tiny xorshift PRNG (no extra deps).
 struct Rng(u64);
@@ -86,11 +86,17 @@ pub async fn run(hub: Hub) {
                 } else {
                     (Outcome::Down, 100 - mids[i])
                 };
+                let side = if rng.f() < 0.55 {
+                    TakerSide::Buy
+                } else {
+                    TakerSide::Sell
+                };
                 m.record_trade(
                     o,
+                    side,
                     p as f64 / 100.0,
                     (rng.f() * 100.0).round() + 1.0,
-                    now_secs(),
+                    now_secs() * 1000,
                 );
             }
         }

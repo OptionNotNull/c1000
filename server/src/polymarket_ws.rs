@@ -9,7 +9,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::book::{Hub, ROUND_SECS, Side, now_secs, round_start};
 use crate::market_lookup;
-use crate::protocol::{Outcome, Upstream};
+use crate::protocol::{Outcome, TakerSide, Upstream};
 
 const WS_URL: &str = "wss://ws-subscriptions-clob.polymarket.com/ws/market";
 
@@ -46,6 +46,8 @@ struct TradeEv {
     asset_id: String,
     price: String,
     size: String,
+    #[serde(default)]
+    side: String,
     #[serde(default)]
     timestamp: Option<String>,
 }
@@ -115,9 +117,13 @@ pub fn apply_event(hub: &Hub, ev: Value) {
                     .timestamp
                     .as_deref()
                     .and_then(|s| s.parse::<u64>().ok())
-                    .map(|ms| ms / 1000)
-                    .unwrap_or_else(now_secs);
-                st.markets[i].record_trade(o, num(&t.price), num(&t.size), ts);
+                    .unwrap_or_else(|| now_secs() * 1000);
+                let side = if t.side.eq_ignore_ascii_case("SELL") {
+                    TakerSide::Sell
+                } else {
+                    TakerSide::Buy
+                };
+                st.markets[i].record_trade(o, side, num(&t.price), num(&t.size), ts);
             }
         }
         _ => {}
