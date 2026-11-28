@@ -8,7 +8,7 @@ use crate::protocol::*;
 
 pub const COINS: [&str; 4] = ["btc", "eth", "sol", "xrp"];
 pub const ROUND_SECS: u64 = 300;
-pub const MAX_LEVELS: usize = 15;
+pub const MAX_LEVELS: usize = 50;
 const SCALE: f64 = 10_000.0;
 
 pub fn now_secs() -> u64 {
@@ -260,15 +260,15 @@ mod tests {
     #[test]
     fn snapshot_sorted_and_truncated() {
         let mut b = Book::default();
-        let bids: Vec<_> = (1..=30).map(|i| (i as f64 / 100.0, 10.0)).collect();
-        let asks: Vec<_> = (31..=60).map(|i| (i as f64 / 100.0, 5.0)).collect();
+        let bids: Vec<_> = (1..=100).map(|i| (i as f64 / 1000.0, 10.0)).collect();
+        let asks: Vec<_> = (101..=200).map(|i| (i as f64 / 1000.0, 5.0)).collect();
         b.set_snapshot(&bids, &asks);
         let m = b.to_msg();
         assert_eq!(m.bids.len(), MAX_LEVELS);
         assert_eq!(m.asks.len(), MAX_LEVELS);
-        assert_eq!(m.bids[0].price, 0.30);
+        assert_eq!(m.bids[0].price, 0.100);
         assert!(m.bids.windows(2).all(|w| w[0].price > w[1].price));
-        assert_eq!(m.asks[0].price, 0.31);
+        assert_eq!(m.asks[0].price, 0.101);
         assert!(m.asks.windows(2).all(|w| w[0].price < w[1].price));
     }
 
