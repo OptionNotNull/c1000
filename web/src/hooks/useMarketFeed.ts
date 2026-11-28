@@ -39,7 +39,12 @@ function reducer(s: FeedState, a: Action): FeedState {
   }
 }
 
-const WS_URL: string = import.meta.env.VITE_WS_URL ?? 'ws://localhost:8080/ws'
+// Dev: the Rust server on :8080. Production: same host that served the page.
+const WS_URL: string =
+  import.meta.env.VITE_WS_URL ??
+  (import.meta.env.DEV
+    ? 'ws://localhost:8080/ws'
+    : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
 
 export function useMarketFeed(): FeedState {
   const [state, dispatch] = useReducer(reducer, initial)
