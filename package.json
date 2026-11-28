@@ -1,0 +1,11 @@
+{
+  "name": "c1000",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n server,web -c yellow,cyan \"cargo run --manifest-path server/Cargo.toml\" \"pnpm --dir web dev\"",
+    "dev:mock": "concurrently -n server,web -c yellow,cyan \"cargo run --manifest-path server/Cargo.toml -- --mock\" \"pnpm --dir web dev\"",
+    "build": "cargo build --release --manifest-path server/Cargo.toml && pnpm --dir web build",
+    "lint": "cargo clippy --manifest-path server/Cargo.toml -- -D warnings && pnpm --dir web lint"
+  },
+  "devDependencies": { "concurrently": "9.1.2" }
+}
