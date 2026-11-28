@@ -52,3 +52,11 @@ cargo test --manifest-path server/Cargo.toml
 - Use pnpm scripts for tasks — don't add `just`, Makefiles, or Python tooling.
 - Verify UI changes in the browser (live or `--mock`) before reporting done; stop dev
   servers afterwards.
+
+## Deploy
+
+- Live at https://c1000.estradax.com on `vps-1`. Every push to `main` runs CI (`.github/workflows/ci.yml`):
+  checks → image `ghcr.io/optionnotnull/c1000:<sha>` → SSH deploy (forced command `deploy c1000 <sha>`).
+- One container serves the built web page (`C1000_STATIC`) and `/ws`. Server config lives in
+  `~/project/infrax` (`hosts/vps-1/services/c1000`, `edge/sites/c1000.caddy`); see its `docs/DEPLOY.md`.
+- Rollback: `~/project/infrax/bin/deploy c1000 <previous-sha>`.
