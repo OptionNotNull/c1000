@@ -121,6 +121,8 @@ body {
   gap: 6px;
   padding: 8px 10px 6px;
   white-space: nowrap;
+  overflow: hidden;
+  container-type: inline-size;
 }
 .sym {
   font-weight: 700;
@@ -165,6 +167,13 @@ body {
 }
 .countdown {
   font-size: 12px;
+  flex-shrink: 0;
+}
+/* Narrow grid panels: drop the change figures so the countdown never clips. */
+@container (max-width: 420px) {
+  .chg {
+    display: none;
+  }
 }
 .countdown.warn {
   color: var(--warn);
