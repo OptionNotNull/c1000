@@ -40,7 +40,7 @@ function reducer(s: FeedState, a: Action): FeedState {
 }
 
 // Dev: the Rust server on :8080. Production: same host that served the page.
-const WS_URL: string =
+export const WS_URL: string =
   import.meta.env.VITE_WS_URL ??
   (import.meta.env.DEV
     ? 'ws://localhost:8080/ws'

@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Drawer, type DrawerView } from './components/Drawer'
 import { Grid } from './components/Grid'
+import { Transport } from './components/Transport'
 import { useMarketFeed, type FeedState } from './hooks/useMarketFeed'
-import { COINS, isCoin, type Coin } from './lib/protocol'
+import { useReplayFeed } from './hooks/useReplayFeed'
+import { ClockContext } from './lib/clock'
+import { COINS, SPEEDS, isCoin, type Coin } from './lib/protocol'
 
 function readHash(): Coin | null {
   const h = window.location.hash.replace('#', '').toLowerCase()
@@ -15,9 +19,31 @@ function liveState(f: FeedState): { cls: string; label: string } {
   return { cls: 'warn', label: 'Connecting' }
 }
 
+const pillDate = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+})
+
+/** 1-based round number within its local day, and rounds in that day. */
+function roundOfDay(start: number): [number, number] {
+  const d = new Date(start * 1000)
+  d.setHours(0, 0, 0, 0)
+  const from = d.getTime() / 1000
+  d.setDate(d.getDate() + 1)
+  return [Math.floor((start - from) / 300) + 1, Math.round((d.getTime() / 1000 - from) / 300)]
+}
+
+type Mode = 'live' | 'replay'
+
 export default function App() {
   const feed = useMarketFeed()
   const [focus, setFocusState] = useState<Coin | null>(readHash)
+  const [mode, setMode] = useState<Mode>('live')
+  const [drawer, setDrawer] = useState<DrawerView | null>(null)
+  const [round, setRound] = useState<number | null>(null)
+  const replayOn = mode === 'replay' || drawer === 'picker'
+  const { state: rp, send } = useReplayFeed(replayOn)
 
   const setFocus = useCallback((c: Coin | null) => {
     setFocusState(c)
@@ -25,13 +51,70 @@ export default function App() {
     window.history.replaceState(null, '', url)
   }, [])
 
+  const load = useCallback(
+    (start: number) => {
+      setRound(start)
+      setMode('replay')
+      setDrawer(null)
+      send({ cmd: 'load', start })
+    },
+    [send],
+  )
+
+  const goLive = useCallback(() => {
+    setMode('live')
+    setDrawer(null)
+    setRound(null)
+  }, [])
+
+  // A fresh /replay socket is a fresh session: reload the round after a reconnect.
+  const roundRef = useRef(round)
+  roundRef.current = round
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  useEffect(() => {
+    if (rp.socket === 'open' && modeRef.current === 'replay' && roundRef.current != null)
+      send({ cmd: 'load', start: roundRef.current })
+  }, [rp.socket, send])
+
+  const info = rp.replay
+  const t = rp.t
+
   useEffect(() => {
     const onHash = () => setFocusState(readHash())
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'Escape') setFocus(null)
-      const n = Number(e.key)
+      if (drawer) return // the drawer handles its own keys
+      const k = e.key
+      if (k === '[') {
+        setDrawer('menu')
+        e.preventDefault()
+        return
+      }
+      if (k === 'Escape') setFocus(null)
+      const n = Number(k)
       if (n >= 1 && n <= COINS.length) setFocus(COINS[n - 1])
+      if (mode !== 'replay') return
+
+      const ready = info?.state === 'ready' && info.start != null && info.end != null
+      const seek = (d: number) => {
+        if (ready && t != null) send({ cmd: 'seek', t: t + d })
+      }
+      const speedStep = (d: number) => {
+        const i = SPEEDS.indexOf((info?.speed ?? 1) as (typeof SPEEDS)[number])
+        const j = Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 1 : i) + d))
+        send({ cmd: 'speed', x: SPEEDS[j] })
+      }
+      if (k === ' ') togglePlay()
+      else if (k === 'ArrowLeft') seek(e.shiftKey ? -30_000 : -5_000)
+      else if (k === 'ArrowRight') seek(e.shiftKey ? 30_000 : 5_000)
+      else if (k === '-' || k === '_') speedStep(-1)
+      else if (k === '=' || k === '+') speedStep(1)
+      else if (k === ',' || k === '<') stepRound(-1)
+      else if (k === '.' || k === '>') stepRound(1)
+      else if (k === 'l' || k === 'L') goLive()
+      else return
+      e.preventDefault()
     }
     window.addEventListener('hashchange', onHash)
     window.addEventListener('keydown', onKey)
@@ -39,27 +122,95 @@ export default function App() {
       window.removeEventListener('hashchange', onHash)
       window.removeEventListener('keydown', onKey)
     }
-  }, [setFocus])
+  })
+
+  function togglePlay() {
+    if (info?.state !== 'ready' || info.end == null || info.start == null) return
+    if (info.playing) send({ cmd: 'pause' })
+    else {
+      if (t != null && t >= info.end * 1000) send({ cmd: 'seek', t: info.start * 1000 })
+      send({ cmd: 'play' })
+    }
+  }
+
+  function stepRound(d: -1 | 1) {
+    const base = info?.start ?? round
+    if (base != null) load(base + d * 300)
+  }
 
   // Keep keyboard focus on the visible panel after switching modes.
   useEffect(() => {
-    const sel = focus ? '.panel.focused' : null
-    if (sel) document.querySelector<HTMLElement>(sel)?.focus()
-  }, [focus])
+    if (focus && !drawer) document.querySelector<HTMLElement>('.panel.focused')?.focus()
+  }, [focus, drawer])
 
-  const live = liveState(feed)
+  const replay = mode === 'replay'
+  const markets = replay ? rp.markets : feed.markets
+  const clock = replay ? (t == null ? (info?.start ?? round) : t / 1000) : null
+  const pillStart = info?.start ?? round
+
+  let conn: { cls: string; label: string; mock: boolean } | null = null
+  if (replay) {
+    if (rp.socket !== 'open') conn = { cls: 'down', label: 'Replay disconnected', mock: false }
+  } else {
+    const live = liveState(feed)
+    if (live.cls !== 'ok') conn = { ...live, mock: feed.mock }
+  }
+
   return (
-    <div className="app">
-      {live.cls !== 'ok' && (
-        <div className={`conn ${live.cls}`} role="status">
-          <i />
-          {live.label}
-          {feed.mock && ' · mock'}
-        </div>
-      )}
-      <main className="scroll">
-        <Grid markets={feed.markets} focus={focus} onFocus={setFocus} />
-      </main>
-    </div>
+    <ClockContext.Provider value={clock}>
+      <div className={`app ${replay ? 'replay' : ''}`}>
+        {conn && (
+          <div className={`conn ${conn.cls}`} role="status">
+            <i />
+            {conn.label}
+            {conn.mock && ' · mock'}
+          </div>
+        )}
+        <main className="scroll">
+          <Grid markets={markets} focus={focus} onFocus={setFocus} />
+        </main>
+        {replay && (
+          <>
+            {pillStart != null && (
+              <div className="rp-pill">
+                REPLAY ·{' '}
+                {pillDate
+                  .format(pillStart * 1000)
+                  .replace(',', '')
+                  .toUpperCase()}{' '}
+                · {info?.speed ?? 1}×
+              </div>
+            )}
+            <Transport
+              replay={info}
+              t={t}
+              roundNo={pillStart != null ? roundOfDay(pillStart) : null}
+              onPlay={togglePlay}
+              onSeek={(ms) => send({ cmd: 'seek', t: ms })}
+              onStep={(d) => t != null && send({ cmd: 'seek', t: t + d })}
+              onRound={stepRound}
+              onSpeed={(x) => send({ cmd: 'speed', x })}
+            />
+          </>
+        )}
+        {drawer && (
+          <Drawer
+            view={drawer}
+            mode={mode}
+            rounds={rp.rounds}
+            socketOpen={rp.socket === 'open'}
+            send={send}
+            onView={setDrawer}
+            onLive={goLive}
+            onCoin={(c) => {
+              setFocus(c)
+              setDrawer(null)
+            }}
+            onLoad={load}
+            current={round}
+          />
+        )}
+      </div>
+    </ClockContext.Provider>
   )
 }

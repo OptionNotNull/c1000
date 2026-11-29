@@ -44,10 +44,59 @@ export interface Market {
 
 export type Upstream = 'connected' | 'connecting' | 'down'
 
+// ---- Replay (/replay socket) ----
+
+export interface RoundCoin {
+  coin: Coin
+  open: number | null // first Up trade price
+  close: number | null // last Up trade price
+  result: 'up' | 'down' | null // null unless ended
+  volume: number
+  trades: number
+}
+
+export interface Round {
+  start: number // unix s
+  end: number // unix s
+  ended: boolean
+  coins: RoundCoin[]
+}
+
+export type ReplayPhase = 'idle' | 'loading' | 'ready' | 'error'
+
+export interface VolumeBucket {
+  v: number // $ volume of all coins' trades
+  up: boolean // Up-side pressure >= Down-side
+}
+
+export interface ReplayInfo {
+  state: ReplayPhase
+  start: number | null
+  end: number | null
+  playing: boolean
+  speed: number
+  error: string | null
+  buckets: VolumeBucket[] // 60 over [start, end)
+}
+
 export type ServerMessage =
   | { type: 'snapshot'; markets: Market[] }
   | { type: 'market'; market: Market }
   | { type: 'status'; upstream: Upstream; mock: boolean }
+  | { type: 'rounds'; from: number; to: number; rounds: Round[] } // newest first; echoes the request range
+  | ({ type: 'replay' } & ReplayInfo)
+  | { type: 'clock'; t: number } // unix ms
+
+/** Client -> server commands on /replay. */
+export type ReplayCommand =
+  | { cmd: 'rounds'; from: number; to: number } // starts in [from, to), unix s
+  | { cmd: 'load'; start: number }
+  | { cmd: 'play' }
+  | { cmd: 'pause' }
+  | { cmd: 'seek'; t: number } // unix ms
+  | { cmd: 'speed'; x: number }
+
+export const SPEEDS = [0.5, 1, 2, 5, 10] as const
 
 export function isCoin(v: unknown): v is Coin {
   return typeof v === 'string' && (COINS as readonly string[]).includes(v)
