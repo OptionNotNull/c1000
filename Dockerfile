@@ -10,6 +10,8 @@ RUN pnpm build
 FROM rust:1.99-slim-bookworm AS server
 WORKDIR /src
 COPY server/Cargo.toml server/Cargo.lock ./
+COPY server/build.rs ./
+COPY server/proto proto
 COPY server/src src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

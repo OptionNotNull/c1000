@@ -3,6 +3,8 @@ mod market_lookup;
 mod mock;
 mod polymarket_ws;
 mod protocol;
+mod purplefox;
+mod replay;
 
 use axum::{
     Router,
@@ -30,6 +32,12 @@ struct Cli {
     /// Serve the built web app from this directory (production). Unset in dev (Vite serves it).
     #[arg(long, env = "C1000_STATIC")]
     static_dir: Option<std::path::PathBuf>,
+    /// purplefox gRPC endpoint for replays (falls back to ~/.purplefox.json `host`)
+    #[arg(long, env = "PURPLEFOX_URL")]
+    purplefox_url: Option<String>,
+    /// purplefox bearer token (falls back to ~/.purplefox.json `token`)
+    #[arg(long, env = "PURPLEFOX_TOKEN", hide_env_values = true)]
+    purplefox_token: Option<String>,
 }
 
 #[tokio::main]
@@ -49,7 +57,23 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(polymarket_ws::run(hub.clone()));
     }
 
+    let pf = purplefox::Config::resolve(cli.purplefox_url.clone(), cli.purplefox_token.clone());
+    if !cli.mock {
+        tracing::info!(
+            "replay source: {}",
+            pf.url.as_deref().unwrap_or("<not configured>")
+        );
+    }
+    let rp = replay::Replay::new(cli.mock, pf);
+
     let mut app = Router::new()
+        .route(
+            "/replay",
+            get(move |ws: WebSocketUpgrade| {
+                let rp = rp.clone();
+                async move { ws.on_upgrade(move |s| replay::client(s, rp)) }
+            }),
+        )
         .route("/ws", get(ws_handler))
         .route("/health", get(|| async { "ok" }))
         .layer(CorsLayer::permissive())

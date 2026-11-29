@@ -73,9 +73,69 @@ pub enum Upstream {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ServerMsg {
-    Snapshot { markets: Vec<MarketMsg> },
-    Market { market: Box<MarketMsg> },
-    Status { upstream: Upstream, mock: bool },
+    Snapshot {
+        markets: Vec<MarketMsg>,
+    },
+    Market {
+        market: Box<MarketMsg>,
+    },
+    Status {
+        upstream: Upstream,
+        mock: bool,
+    },
+    Rounds {
+        from: u64,
+        to: u64,
+        rounds: Vec<RoundMsg>,
+    },
+    Replay {
+        state: ReplayState,
+        start: Option<u64>,
+        end: Option<u64>,
+        playing: bool,
+        speed: f64,
+        error: Option<String>,
+        buckets: Vec<Bucket>,
+    },
+    /// Current replay time, unix ms.
+    Clock {
+        t: u64,
+    },
+}
+
+/// Per-coin summary of a historical round. `result` is only set when the round ended.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoundCoinMsg {
+    pub coin: String,
+    pub open: Option<f64>,
+    pub close: Option<f64>,
+    pub result: Option<Outcome>,
+    pub volume: f64,
+    pub trades: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoundMsg {
+    pub start: u64,
+    pub end: u64,
+    pub ended: bool,
+    pub coins: Vec<RoundCoinMsg>,
+}
+
+/// Replay volume histogram bucket: `v` dollars, `up` = Up-side pressure won.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Bucket {
+    pub v: f64,
+    pub up: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayState {
+    Idle,
+    Loading,
+    Ready,
+    Error,
 }
 
 impl ServerMsg {
