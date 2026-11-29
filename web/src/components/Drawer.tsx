@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cents, int, usd } from '../lib/format'
+import { int, usd } from '../lib/format'
 import { COINS, type Coin, type ReplayCommand, type Round } from '../lib/protocol'
 
 export type DrawerView = 'menu' | 'picker'
@@ -315,9 +315,8 @@ function Picker({ rounds, socketOpen, send, onView, onLive, onLoad, current }: P
                 return (
                   <div className="pv-coin" key={c}>
                     <b>{c.toUpperCase()}</b>
-                    <span className="num">
-                      {cents(rc?.open)} <span className="dim">→</span> {cents(rc?.close)}
-                    </span>
+                    <span className="num">{usd(rc?.volume)}</span>
+                    <span className="num dim">{int(rc?.trades)}</span>
                     <span className="pv-res">
                       <Res r={rc?.result ?? null} />
                     </span>

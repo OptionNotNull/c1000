@@ -637,23 +637,15 @@ button {
 }
 .scrub .head {
   position: absolute;
-  bottom: -1px;
-  width: 2px;
-  height: 30px;
-  margin-left: -1px;
-  background: var(--freq);
-  pointer-events: none;
-}
-.scrub .head::after {
-  content: '';
-  position: absolute;
-  left: -4px;
-  bottom: 0;
-  width: 10px;
-  height: 10px;
+  bottom: 4.5px; /* track centre */
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, 50%);
   border-radius: 50%;
   background: var(--freq);
   border: 2px solid var(--panel);
+  box-shadow: 0 1px 3px rgba(27, 31, 39, 0.25);
+  pointer-events: none;
 }
 .ticks {
   position: absolute;
@@ -982,7 +974,7 @@ button {
 }
 .pv-coin {
   display: grid;
-  grid-template-columns: 34px 1fr auto;
+  grid-template-columns: 34px 1fr auto auto;
   align-items: center;
   gap: 8px;
   font-size: 12px;
