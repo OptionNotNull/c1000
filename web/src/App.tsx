@@ -68,6 +68,14 @@ export default function App() {
   }, [])
 
   // A fresh /replay socket is a fresh session: reload the round after a reconnect.
+  // Seek/speed values sent but not yet echoed by the server.
+  const pendingRef = useRef<{ t?: number; speed?: number }>({})
+  useEffect(() => {
+    pendingRef.current.t = undefined
+  }, [rp.t])
+  useEffect(() => {
+    pendingRef.current.speed = undefined
+  }, [rp.replay?.speed])
   const roundRef = useRef(round)
   roundRef.current = round
   const modeRef = useRef(mode)
@@ -98,11 +106,18 @@ export default function App() {
 
       const ready = info?.state === 'ready' && info.start != null && info.end != null
       const seek = (d: number) => {
-        if (ready && t != null) send({ cmd: 'seek', t: t + d })
+        if (!ready || t == null) return
+        // Build on the last value we sent, so fast repeats add up before the server echoes back.
+        const base = pendingRef.current.t ?? t
+        const to = Math.max(info.start! * 1000, Math.min(info.end! * 1000, base + d))
+        pendingRef.current.t = to
+        send({ cmd: 'seek', t: to })
       }
       const speedStep = (d: number) => {
-        const i = SPEEDS.indexOf((info?.speed ?? 1) as (typeof SPEEDS)[number])
+        const cur = pendingRef.current.speed ?? info?.speed ?? 1
+        const i = SPEEDS.indexOf(cur as (typeof SPEEDS)[number])
         const j = Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 1 : i) + d))
+        pendingRef.current.speed = SPEEDS[j]
         send({ cmd: 'speed', x: SPEEDS[j] })
       }
       if (k === ' ') togglePlay()
