@@ -1,18 +1,19 @@
 import { memo } from 'react'
 import { cents, centsSigned, mid, tone } from '../lib/format'
-import type { Coin, Market } from '../lib/protocol'
+import type { Coin, Market, Tf } from '../lib/protocol'
 import { Book } from './Book'
 import { Countdown, RoundProgress } from './Countdown'
 import { Stats } from './Stats'
 
 interface Props {
   coin: Coin
+  tf: Tf
   market: Market | null
   focused: boolean
   onFocus: (c: Coin) => void
 }
 
-export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Props) {
+export const Panel = memo(function Panel({ coin, tf, market, focused, onFocus }: Props) {
   const open = market?.stats.open ?? null
   const upMid = mid(market?.up)
   const rowH = focused ? 26 : 22
@@ -22,7 +23,7 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
     <section
       className={`panel ${focused ? 'focused' : ''}`}
       tabIndex={0}
-      aria-label={`${coin.toUpperCase()} 5m market`}
+      aria-label={`${coin.toUpperCase()} ${tf} market`}
       onClick={() => !focused && onFocus(coin)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !focused) onFocus(coin)
@@ -30,7 +31,7 @@ export const Panel = memo(function Panel({ coin, market, focused, onFocus }: Pro
     >
       <header className="panel-head">
         <span className="sym">{coin.toUpperCase()}</span>
-        <span className="tag">5m</span>
+        <span className={`tag ${tf === '15m' ? 'tag-15' : ''}`}>{tf}</span>
         <Side label="UP" cls="up" price={upMid} open={open} />
         <Side
           label="DOWN"

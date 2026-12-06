@@ -32,10 +32,11 @@ export interface Trade {
 
 export interface Market {
   coin: Coin
+  tf: Tf // round length; replay rounds are always 5m
   title: string
   slug: string
-  start: number
-  end: number
+  start: number // unix s
+  end: number // unix s
   up: Book
   down: Book
   stats: MarketStats
@@ -97,6 +98,13 @@ export type ReplayCommand =
   | { cmd: 'speed'; x: number }
 
 export const SPEEDS = [0.5, 1, 2, 5, 10] as const
+
+export const TFS = ['5m', '15m'] as const
+export type Tf = (typeof TFS)[number]
+
+export function isTf(v: unknown): v is Tf {
+  return typeof v === 'string' && (TFS as readonly string[]).includes(v)
+}
 
 export function isCoin(v: unknown): v is Coin {
   return typeof v === 'string' && (COINS as readonly string[]).includes(v)

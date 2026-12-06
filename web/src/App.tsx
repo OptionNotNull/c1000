@@ -5,11 +5,18 @@ import { Transport } from './components/Transport'
 import { useMarketFeed, type FeedState } from './hooks/useMarketFeed'
 import { useReplayFeed } from './hooks/useReplayFeed'
 import { ClockContext } from './lib/clock'
-import { COINS, SPEEDS, isCoin, type Coin } from './lib/protocol'
+import { COINS, SPEEDS, TFS, isCoin, isTf, type Coin, type Tf } from './lib/protocol'
 
 function readHash(): Coin | null {
   const h = window.location.hash.replace('#', '').toLowerCase()
   return isCoin(h) ? h : null
+}
+
+const TF_KEY = 'c1000.tf'
+
+function readTf(): Tf {
+  const v = localStorage.getItem(TF_KEY)
+  return isTf(v) ? v : '5m'
 }
 
 function liveState(f: FeedState): { cls: string; label: string } {
@@ -40,6 +47,7 @@ export default function App() {
   const feed = useMarketFeed()
   const [focus, setFocusState] = useState<Coin | null>(readHash)
   const [mode, setMode] = useState<Mode>('live')
+  const [tf, setTfState] = useState<Tf>(readTf)
   const [drawer, setDrawer] = useState<DrawerView | null>(null)
   const [round, setRound] = useState<number | null>(null)
   const replayOn = mode === 'replay' || drawer === 'picker'
@@ -50,6 +58,12 @@ export default function App() {
     const url = c ? `#${c}` : window.location.pathname + window.location.search
     window.history.replaceState(null, '', url)
   }, [])
+
+  const setTf = useCallback((next: Tf) => {
+    localStorage.setItem(TF_KEY, next)
+    setTfState(next)
+  }, [])
+  const toggleTf = useCallback(() => setTf(tf === '5m' ? '15m' : '5m'), [setTf, tf])
 
   const load = useCallback(
     (start: number) => {
@@ -102,7 +116,14 @@ export default function App() {
       if (k === 'Escape') setFocus(null)
       const n = Number(k)
       if (n >= 1 && n <= COINS.length) setFocus(COINS[n - 1])
-      if (mode !== 'replay') return
+      if (mode !== 'replay') {
+        // Replay is 5m only, so the timeframe switch is live-only.
+        if (k === 't' || k === 'T') {
+          toggleTf()
+          e.preventDefault()
+        }
+        return
+      }
 
       const ready = info?.state === 'ready' && info.start != null && info.end != null
       const seek = (d: number) => {
@@ -156,10 +177,11 @@ export default function App() {
   // Keep keyboard focus on the visible panel after switching modes.
   useEffect(() => {
     if (focus && !drawer) document.querySelector<HTMLElement>('.panel.focused')?.focus()
-  }, [focus, drawer])
+  }, [focus, drawer, tf])
 
   const replay = mode === 'replay'
-  const markets = replay ? rp.markets : feed.markets
+  const shownTf: Tf = replay ? '5m' : tf
+  const markets = replay ? rp.markets : feed.markets[tf]
   const clock = replay ? (t == null ? (info?.start ?? round) : t / 1000) : null
   const pillStart = info?.start ?? round
 
@@ -174,15 +196,33 @@ export default function App() {
   return (
     <ClockContext.Provider value={clock}>
       <div className={`app ${replay ? 'replay' : ''}`}>
-        {conn && (
-          <div className={`conn ${conn.cls}`} role="status">
-            <i />
-            {conn.label}
-            {conn.mock && ' · mock'}
-          </div>
-        )}
+        <div className="corner">
+          {conn && (
+            <div className={`conn ${conn.cls}`} role="status">
+              <i />
+              {conn.label}
+              {conn.mock && ' · mock'}
+            </div>
+          )}
+          {!replay && (
+            <div className="tf-switch" role="group" aria-label="Round length">
+              {TFS.map((x) => (
+                <button
+                  key={x}
+                  type="button"
+                  className={x === tf ? `on ${x === '15m' ? 'on-15' : ''}` : ''}
+                  aria-pressed={x === tf}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setTf(x)}
+                >
+                  {x}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <main className="scroll">
-          <Grid markets={markets} focus={focus} onFocus={setFocus} />
+          <Grid markets={markets} tf={shownTf} focus={focus} onFocus={setFocus} />
         </main>
         {replay && (
           <>

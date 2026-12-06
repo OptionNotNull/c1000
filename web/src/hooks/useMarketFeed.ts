@@ -1,10 +1,18 @@
 import { useEffect, useReducer } from 'react'
-import { isCoin, type Coin, type Market, type ServerMessage, type Upstream } from '../lib/protocol'
+import {
+  isCoin,
+  isTf,
+  type Coin,
+  type Market,
+  type ServerMessage,
+  type Tf,
+  type Upstream,
+} from '../lib/protocol'
 
 export type SocketState = 'connecting' | 'open' | 'closed'
 
 export interface FeedState {
-  markets: Record<Coin, Market | null>
+  markets: Record<Tf, Record<Coin, Market | null>>
   upstream: Upstream | null
   mock: boolean
   socket: SocketState
@@ -13,7 +21,10 @@ export interface FeedState {
 type Action = { kind: 'msg'; msg: ServerMessage } | { kind: 'socket'; state: SocketState }
 
 const initial: FeedState = {
-  markets: { btc: null, eth: null, sol: null, xrp: null },
+  markets: {
+    '5m': { btc: null, eth: null, sol: null, xrp: null },
+    '15m': { btc: null, eth: null, sol: null, xrp: null },
+  },
   upstream: null,
   mock: false,
   socket: 'connecting',
@@ -24,14 +35,16 @@ function reducer(s: FeedState, a: Action): FeedState {
   const m = a.msg
   switch (m.type) {
     case 'snapshot': {
-      const markets = { ...s.markets }
-      for (const mk of m.markets) if (isCoin(mk.coin)) markets[mk.coin] = mk
+      const markets = { '5m': { ...s.markets['5m'] }, '15m': { ...s.markets['15m'] } }
+      for (const mk of m.markets) if (isCoin(mk.coin) && isTf(mk.tf)) markets[mk.tf][mk.coin] = mk
       return { ...s, markets }
     }
-    case 'market':
-      if (!isCoin(m.market.coin)) return s
-      // Only the changed coin gets a new object identity -> memoized panels skip others.
-      return { ...s, markets: { ...s.markets, [m.market.coin]: m.market } }
+    case 'market': {
+      const mk = m.market
+      if (!isCoin(mk.coin) || !isTf(mk.tf)) return s
+      // Only the changed market gets a new object identity -> memoized panels skip others.
+      return { ...s, markets: { ...s.markets, [mk.tf]: { ...s.markets[mk.tf], [mk.coin]: mk } } }
+    }
     case 'status':
       return { ...s, upstream: m.upstream, mock: !!m.mock }
     default:
