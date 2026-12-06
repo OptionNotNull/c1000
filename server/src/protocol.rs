@@ -29,6 +29,39 @@ pub enum Outcome {
     Down,
 }
 
+/// Round length of a market series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Tf {
+    #[serde(rename = "5m")]
+    M5,
+    #[serde(rename = "15m")]
+    M15,
+}
+
+impl Tf {
+    pub const ALL: [Tf; 2] = [Tf::M5, Tf::M15];
+
+    pub fn secs(self) -> u64 {
+        match self {
+            Tf::M5 => 300,
+            Tf::M15 => 900,
+        }
+    }
+
+    /// As used in Polymarket slugs (`btc-updown-15m-…`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Tf::M5 => "5m",
+            Tf::M15 => "15m",
+        }
+    }
+
+    /// Start of the round containing `now` (unix secs).
+    pub fn round_start(self, now: u64) -> u64 {
+        now - now % self.secs()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TakerSide {
@@ -51,6 +84,7 @@ pub struct Trade {
 #[serde(rename_all = "camelCase")]
 pub struct MarketMsg {
     pub coin: String,
+    pub tf: Tf,
     pub title: String,
     pub slug: String,
     pub start: u64,

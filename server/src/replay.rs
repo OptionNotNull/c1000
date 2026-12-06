@@ -211,6 +211,7 @@ impl RoundData {
             .unwrap_or_default();
         MarketMsg {
             coin: COINS[ci].into(),
+            tf: Tf::M5,
             title: format!("{} Up or Down", NAMES[ci]),
             slug: format!("{}-updown-5m-{}", COINS[ci], self.start),
             start: self.start,

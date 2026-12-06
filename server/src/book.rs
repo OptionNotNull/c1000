@@ -20,10 +20,6 @@ pub fn now_secs() -> u64 {
         .as_secs()
 }
 
-pub fn round_start(now: u64) -> u64 {
-    now - now % ROUND_SECS
-}
-
 fn key(price: f64) -> u32 {
     (price * SCALE).round() as u32
 }
@@ -97,6 +93,7 @@ impl Book {
 #[derive(Debug, Clone)]
 pub struct MarketState {
     pub coin: String,
+    pub tf: Tf,
     pub title: String,
     pub slug: String,
     pub start: u64,
@@ -111,11 +108,12 @@ pub struct MarketState {
 }
 
 impl MarketState {
-    pub fn new(coin: &str, start: u64) -> Self {
+    pub fn new(coin: &str, tf: Tf, start: u64) -> Self {
         Self {
             coin: coin.to_string(),
+            tf,
             title: String::new(),
-            slug: format!("{coin}-updown-5m-{start}"),
+            slug: format!("{coin}-updown-{}-{start}", tf.label()),
             start,
             up_token: String::new(),
             down_token: String::new(),
@@ -180,10 +178,11 @@ impl MarketState {
     pub fn to_msg(&self) -> MarketMsg {
         MarketMsg {
             coin: self.coin.clone(),
+            tf: self.tf,
             title: self.title.clone(),
             slug: self.slug.clone(),
             start: self.start,
-            end: self.start + ROUND_SECS,
+            end: self.start + self.tf.secs(),
             up: self.up.to_msg(),
             down: self.down.to_msg(),
             stats: self.stats.clone(),
@@ -218,6 +217,16 @@ impl HubState {
     }
 }
 
+/// Put each of `new` in place of the entry with the same coin and timeframe (or append it).
+fn replace_same(list: &mut Vec<MarketState>, new: Vec<MarketState>) {
+    for m in new {
+        match list.iter_mut().find(|x| x.coin == m.coin && x.tf == m.tf) {
+            Some(x) => *x = m,
+            None => list.push(m),
+        }
+    }
+}
+
 /// Shared state + broadcast channel of serialized ServerMsg JSON.
 #[derive(Clone)]
 pub struct Hub {
@@ -228,11 +237,18 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(mock: bool) -> Self {
-        let start = round_start(now_secs());
+        let now = now_secs();
         let (tx, _) = broadcast::channel(1024);
         Self {
             state: Arc::new(Mutex::new(HubState {
-                markets: COINS.iter().map(|c| MarketState::new(c, start)).collect(),
+                markets: Tf::ALL
+                    .iter()
+                    .flat_map(|&tf| {
+                        COINS
+                            .iter()
+                            .map(move |c| MarketState::new(c, tf, tf.round_start(now)))
+                    })
+                    .collect(),
                 next: Vec::new(),
                 upstream: Upstream::Connecting,
             })),
@@ -263,11 +279,11 @@ impl Hub {
         let _ = self.tx.send(self.status_msg());
     }
 
-    /// Replace all markets (new round) and broadcast a snapshot.
+    /// Replace the markets with the same coin and timeframe (new round) and broadcast a snapshot.
     pub fn install_round(&self, markets: Vec<MarketState>) {
         {
             let mut st = self.state.lock().unwrap();
-            st.markets = markets;
+            replace_same(&mut st.markets, markets);
         }
         let _ = self.tx.send(self.snapshot_msg());
     }
@@ -279,22 +295,27 @@ impl Hub {
         if start <= now_secs() {
             self.install_round(markets);
         } else {
-            self.state.lock().unwrap().next = markets;
+            replace_same(&mut self.state.lock().unwrap().next, markets);
         }
     }
 
-    /// Promote the staged round once its start time is reached. Returns true if promoted.
+    /// Promote staged markets whose start time is reached. Returns true if any were promoted.
     fn promote_due(&self) -> bool {
         {
             let mut st = self.state.lock().unwrap();
-            if st.next.first().is_none_or(|m| m.start > now_secs()) {
+            let now = now_secs();
+            if !st.next.iter().any(|m| m.start <= now) {
                 return false;
             }
-            st.markets = std::mem::take(&mut st.next);
-            st.markets
-                .iter_mut()
-                .for_each(MarketState::reset_round_stats);
-            st.markets.iter_mut().for_each(|m| m.dirty = false);
+            let (mut due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut st.next)
+                .into_iter()
+                .partition(|m| m.start <= now);
+            st.next = later;
+            for m in &mut due {
+                m.reset_round_stats();
+                m.dirty = false;
+            }
+            replace_same(&mut st.markets, due);
         }
         let _ = self.tx.send(self.snapshot_msg());
         true
@@ -373,7 +394,7 @@ mod tests {
 
     #[test]
     fn stats_and_trades() {
-        let mut m = MarketState::new("btc", 0);
+        let mut m = MarketState::new("btc", Tf::M5, 0);
         m.up.set_snapshot(&[(0.48, 1.0)], &[(0.52, 1.0)]);
         m.update_mid_stats();
         m.up.set_level(Side::Bid, 0.56, 1.0);
@@ -392,7 +413,7 @@ mod tests {
     fn staged_round_receives_events_and_promotes_with_fresh_stats() {
         let hub = Hub::new(false);
         let future = now_secs() + 120;
-        let mut m = MarketState::new("btc", future);
+        let mut m = MarketState::new("btc", Tf::M5, future);
         m.up_token = "U".into();
         m.down_token = "D".into();
         hub.stage_round(vec![m]);
@@ -413,5 +434,28 @@ mod tests {
         assert_eq!(m.up.to_msg().bids.len(), 1, "book kept");
         assert_eq!(m.stats.trades, 0, "pre-start trades dropped");
         assert_eq!(m.stats.open, Some(0.41), "open = mid at go-live");
+    }
+
+    #[test]
+    fn timeframes_promote_independently() {
+        let hub = Hub::new(false);
+        assert_eq!(
+            hub.state.lock().unwrap().markets.len(),
+            8,
+            "4 coins x 2 timeframes"
+        );
+        let future = now_secs() + 120;
+        hub.stage_round(vec![MarketState::new("eth", Tf::M15, future)]);
+        hub.state.lock().unwrap().next[0].start = now_secs();
+        assert!(hub.promote_due());
+        let st = hub.state.lock().unwrap();
+        assert_eq!(st.markets.len(), 8);
+        let eth: Vec<_> = st.markets.iter().filter(|m| m.coin == "eth").collect();
+        assert_eq!(eth.len(), 2);
+        let m15 = eth.iter().find(|m| m.tf == Tf::M15).unwrap();
+        assert!(m15.slug.starts_with("eth-updown-15m-"));
+        assert_eq!(m15.to_msg().end - m15.start, 900);
+        let m5 = eth.iter().find(|m| m.tf == Tf::M5).unwrap();
+        assert_eq!(m5.start % 300, 0, "5m market untouched");
     }
 }

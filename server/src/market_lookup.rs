@@ -1,10 +1,11 @@
-//! Gamma API lookup of the current 5-minute Up/Down markets.
+//! Gamma API lookup of the current 5- and 15-minute Up/Down markets.
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 
 use crate::book::{COINS, MarketState, now_secs};
+use crate::protocol::Tf;
 
 const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
@@ -29,8 +30,8 @@ pub fn client() -> reqwest::Client {
         .expect("http client")
 }
 
-async fn lookup_one(http: &reqwest::Client, coin: &str, start: u64) -> Result<MarketState> {
-    let mut m = MarketState::new(coin, start);
+async fn lookup_one(http: &reqwest::Client, coin: &str, tf: Tf, start: u64) -> Result<MarketState> {
+    let mut m = MarketState::new(coin, tf, start);
     let url = format!("https://gamma-api.polymarket.com/events?slug={}", m.slug);
     let events: Vec<Event> = http
         .get(&url)
@@ -62,11 +63,12 @@ async fn lookup_one(http: &reqwest::Client, coin: &str, start: u64) -> Result<Ma
 
 /// Look up all 4 coins for the round starting at `start`, retrying with backoff
 /// (the next round's market may not exist yet right at the boundary).
-pub async fn lookup_round(http: &reqwest::Client, start: u64) -> Result<Vec<MarketState>> {
+pub async fn lookup_round(http: &reqwest::Client, tf: Tf, start: u64) -> Result<Vec<MarketState>> {
     let mut delay = Duration::from_millis(500);
     loop {
         let results =
-            futures_util::future::join_all(COINS.iter().map(|c| lookup_one(http, c, start))).await;
+            futures_util::future::join_all(COINS.iter().map(|c| lookup_one(http, c, tf, start)))
+                .await;
         let mut out = Vec::new();
         let mut err = None;
         for r in results {
@@ -78,10 +80,13 @@ pub async fn lookup_round(http: &reqwest::Client, start: u64) -> Result<Vec<Mark
         match err {
             None => return Ok(out),
             Some(e) => {
-                if now_secs() >= start + crate::book::ROUND_SECS {
+                if now_secs() >= start + tf.secs() {
                     return Err(e.context("round ended before lookup succeeded"));
                 }
-                tracing::warn!("lookup round {start} failed: {e:#}; retry in {delay:?}");
+                tracing::warn!(
+                    "lookup {} round {start} failed: {e:#}; retry in {delay:?}",
+                    tf.label()
+                );
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(10));
             }

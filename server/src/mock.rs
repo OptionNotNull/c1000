@@ -1,8 +1,8 @@
-//! Offline mock feed with real 5-minute round timing.
+//! Offline mock feed with real 5- and 15-minute round timing.
 use std::time::Duration;
 
-use crate::book::{Book, COINS, Hub, MarketState, Side, now_secs, round_start};
-use crate::protocol::{Outcome, TakerSide, Upstream};
+use crate::book::{Book, COINS, Hub, MarketState, Side, now_secs};
+use crate::protocol::{Outcome, TakerSide, Tf, Upstream};
 
 /// Tiny xorshift PRNG (no extra deps).
 struct Rng(u64);
@@ -20,15 +20,15 @@ impl Rng {
 
 const NAMES: [&str; 4] = ["Bitcoin", "Ethereum", "Solana", "XRP"];
 
-fn new_round(start: u64) -> Vec<MarketState> {
+fn new_round(tf: Tf, start: u64) -> Vec<MarketState> {
     COINS
         .iter()
         .zip(NAMES)
         .map(|(c, n)| {
-            let mut m = MarketState::new(c, start);
-            m.title = format!("{n} Up or Down - mock round {start}");
-            m.up_token = format!("mock-{c}-up");
-            m.down_token = format!("mock-{c}-down");
+            let mut m = MarketState::new(c, tf, start);
+            m.title = format!("{n} Up or Down - mock {} round {start}", tf.label());
+            m.up_token = format!("mock-{c}-{}-up", tf.label());
+            m.down_token = format!("mock-{c}-{}-down", tf.label());
             m
         })
         .collect()
@@ -53,21 +53,28 @@ fn fill(book: &mut Book, mid_ticks: i64, rng: &mut Rng) {
 
 pub async fn run(hub: Hub) {
     let mut rng = Rng(now_secs() | 1);
-    let mut current = round_start(now_secs());
-    hub.install_round(new_round(current));
+    let mut current = Tf::ALL.map(|tf| tf.round_start(now_secs()));
+    for (tf, &start) in Tf::ALL.iter().zip(&current) {
+        hub.install_round(new_round(*tf, start));
+    }
     hub.set_status(Upstream::Connected);
-    let mut mids = [50i64; 4];
+    // Up mid in cents, per market in hub order.
+    let mut mids = vec![50i64; Tf::ALL.len() * COINS.len()];
     let mut iv = tokio::time::interval(Duration::from_millis(250));
     loop {
         iv.tick().await;
-        let start = round_start(now_secs());
-        if start != current {
-            current = start;
-            mids = [50; 4];
-            hub.install_round(new_round(start));
+        for (i, tf) in Tf::ALL.iter().enumerate() {
+            let start = tf.round_start(now_secs());
+            if start != current[i] {
+                current[i] = start;
+                hub.install_round(new_round(*tf, start));
+            }
         }
         let mut st = hub.state.lock().unwrap();
         for (i, m) in st.markets.iter_mut().enumerate() {
+            if m.stats.open.is_none() {
+                mids[i] = 50; // fresh round
+            }
             if rng.f() < 0.3 {
                 mids[i] = (mids[i] + if rng.f() < 0.5 { -1 } else { 1 }).clamp(3, 97);
             }
