@@ -5,7 +5,7 @@ import { Transport } from './components/Transport'
 import { useMarketFeed, type FeedState } from './hooks/useMarketFeed'
 import { useReplayFeed } from './hooks/useReplayFeed'
 import { ClockContext } from './lib/clock'
-import { COINS, SPEEDS, TFS, isCoin, isTf, type Coin, type Tf } from './lib/protocol'
+import { COINS, SPEEDS, TFS, TF_SECS, isCoin, isTf, type Coin, type Tf } from './lib/protocol'
 
 function readHash(): Coin | null {
   const h = window.location.hash.replace('#', '').toLowerCase()
@@ -33,12 +33,12 @@ const pillDate = new Intl.DateTimeFormat('en-GB', {
 })
 
 /** 1-based round number within its local day, and rounds in that day. */
-function roundOfDay(start: number): [number, number] {
+function roundOfDay(start: number, secs: number): [number, number] {
   const d = new Date(start * 1000)
   d.setHours(0, 0, 0, 0)
   const from = d.getTime() / 1000
   d.setDate(d.getDate() + 1)
-  return [Math.floor((start - from) / 300) + 1, Math.round((d.getTime() / 1000 - from) / 300)]
+  return [Math.floor((start - from) / secs) + 1, Math.round((d.getTime() / 1000 - from) / secs)]
 }
 
 type Mode = 'live' | 'replay'
@@ -50,6 +50,7 @@ export default function App() {
   const [tf, setTfState] = useState<Tf>(readTf)
   const [drawer, setDrawer] = useState<DrawerView | null>(null)
   const [round, setRound] = useState<number | null>(null)
+  const [roundTf, setRoundTf] = useState<Tf>('5m')
   const replayOn = mode === 'replay' || drawer === 'picker'
   const { state: rp, send } = useReplayFeed(replayOn)
 
@@ -66,11 +67,12 @@ export default function App() {
   const toggleTf = useCallback(() => setTf(tf === '5m' ? '15m' : '5m'), [setTf, tf])
 
   const load = useCallback(
-    (start: number) => {
+    (start: number, rtf: Tf) => {
       setRound(start)
+      setRoundTf(rtf)
       setMode('replay')
       setDrawer(null)
-      send({ cmd: 'load', start })
+      send({ cmd: 'load', tf: rtf, start })
     },
     [send],
   )
@@ -92,11 +94,13 @@ export default function App() {
   }, [rp.replay?.speed])
   const roundRef = useRef(round)
   roundRef.current = round
+  const roundTfRef = useRef(roundTf)
+  roundTfRef.current = roundTf
   const modeRef = useRef(mode)
   modeRef.current = mode
   useEffect(() => {
     if (rp.socket === 'open' && modeRef.current === 'replay' && roundRef.current != null)
-      send({ cmd: 'load', start: roundRef.current })
+      send({ cmd: 'load', tf: roundTfRef.current, start: roundRef.current })
   }, [rp.socket, send])
 
   const info = rp.replay
@@ -171,7 +175,8 @@ export default function App() {
 
   function stepRound(d: -1 | 1) {
     const base = info?.start ?? round
-    if (base != null) load(base + d * 300)
+    const rtf = info?.tf ?? roundTf
+    if (base != null) load(base + d * TF_SECS[rtf], rtf)
   }
 
   // Keep keyboard focus on the visible panel after switching modes.
@@ -180,7 +185,7 @@ export default function App() {
   }, [focus, drawer, tf])
 
   const replay = mode === 'replay'
-  const shownTf: Tf = replay ? '5m' : tf
+  const shownTf: Tf = replay ? (info?.tf ?? roundTf) : tf
   const markets = replay ? rp.markets : feed.markets[tf]
   const clock = replay ? (t == null ? (info?.start ?? round) : t / 1000) : null
   const pillStart = info?.start ?? round
@@ -239,7 +244,7 @@ export default function App() {
             <Transport
               replay={info}
               t={t}
-              roundNo={pillStart != null ? roundOfDay(pillStart) : null}
+              roundNo={pillStart != null ? roundOfDay(pillStart, TF_SECS[shownTf]) : null}
               onPlay={togglePlay}
               onSeek={(ms) => send({ cmd: 'seek', t: ms })}
               onStep={(d) => t != null && send({ cmd: 'seek', t: t + d })}
@@ -261,7 +266,9 @@ export default function App() {
               setFocus(c)
               setDrawer(null)
             }}
-            onLoad={load}
+            onLoad={(start) => load(start, tf)}
+            tf={tf}
+            onTf={setTf}
             current={round}
           />
         )}

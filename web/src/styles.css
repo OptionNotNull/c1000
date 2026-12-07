@@ -885,6 +885,13 @@ button {
 .pk-head .days {
   margin-left: auto;
 }
+.pk-head .pk-tf {
+  margin-left: 0;
+}
+.days button.on-15 {
+  color: #fff;
+  background: var(--freq);
+}
 .rounds {
   flex: 1;
   min-height: 0;

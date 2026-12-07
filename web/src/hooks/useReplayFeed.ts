@@ -6,6 +6,7 @@ import {
   type ReplayCommand,
   type ReplayInfo,
   type Round,
+  type Tf,
   type ServerMessage,
   type Upstream,
 } from '../lib/protocol'
@@ -20,6 +21,7 @@ export interface ReplayState {
   rounds: Round[] | null
   /** `from` of the last `rounds` request; replies for other ranges are stale. */
   roundsFrom: number | null
+  roundsTf: Tf | null
   replay: ReplayInfo | null
   /** Replay clock, unix ms. */
   t: number | null
@@ -28,7 +30,7 @@ export interface ReplayState {
 type Action =
   | { kind: 'msg'; msg: ServerMessage }
   | { kind: 'socket'; state: SocketState }
-  | { kind: 'roundsPending'; from: number }
+  | { kind: 'roundsPending'; tf: Tf; from: number }
 
 const EMPTY: Record<Coin, Market | null> = { btc: null, eth: null, sol: null, xrp: null }
 
@@ -39,13 +41,14 @@ const initial: ReplayState = {
   socket: 'connecting',
   rounds: null,
   roundsFrom: null,
+  roundsTf: null,
   replay: null,
   t: null,
 }
 
 function reducer(s: ReplayState, a: Action): ReplayState {
   if (a.kind === 'socket') return s.socket === a.state ? s : { ...s, socket: a.state }
-  if (a.kind === 'roundsPending') return { ...s, rounds: null, roundsFrom: a.from }
+  if (a.kind === 'roundsPending') return { ...s, rounds: null, roundsFrom: a.from, roundsTf: a.tf }
   const m = a.msg
   switch (m.type) {
     case 'snapshot': {
@@ -59,7 +62,7 @@ function reducer(s: ReplayState, a: Action): ReplayState {
     case 'status':
       return { ...s, upstream: m.upstream, mock: !!m.mock }
     case 'rounds':
-      if (s.roundsFrom != null && m.from !== s.roundsFrom) return s
+      if (s.roundsFrom != null && (m.from !== s.roundsFrom || m.tf !== s.roundsTf)) return s
       return { ...s, rounds: m.rounds }
     case 'replay': {
       const { type: _type, ...info } = m
@@ -132,7 +135,7 @@ export function useReplayFeed(enabled: boolean) {
   const send = useCallback((c: ReplayCommand) => {
     const ws = wsRef.current
     if (ws?.readyState !== WebSocket.OPEN) return false
-    if (c.cmd === 'rounds') dispatch({ kind: 'roundsPending', from: c.from })
+    if (c.cmd === 'rounds') dispatch({ kind: 'roundsPending', tf: c.tf, from: c.from })
     ws.send(JSON.stringify(c))
     return true
   }, [])

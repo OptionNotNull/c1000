@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { int, usd } from '../lib/format'
-import { COINS, type Coin, type ReplayCommand, type Round } from '../lib/protocol'
+import {
+  COINS,
+  TFS,
+  TF_SECS,
+  type Coin,
+  type ReplayCommand,
+  type Round,
+  type Tf,
+} from '../lib/protocol'
 
 export type DrawerView = 'menu' | 'picker'
 type Mode = 'live' | 'replay'
@@ -17,6 +25,9 @@ interface Props {
   onLoad: (start: number) => void
   /** Round to preselect in the picker (the one being replayed). */
   current: number | null
+  /** Round length the picker lists; shared with the live grid. */
+  tf: Tf
+  onTf: (tf: Tf) => void
 }
 
 const MENU = ['live', 'replay', ...COINS] as const
@@ -155,7 +166,8 @@ export function Drawer(props: Props) {
   )
 }
 
-function Picker({ rounds, socketOpen, send, onView, onLive, onLoad, current }: Props) {
+function Picker(props: Props) {
+  const { rounds, socketOpen, send, onView, onLive, onLoad, current, tf, onTf } = props
   const [back, setBack] = useState(() => {
     if (current == null) return 0
     for (const b of DAYS) {
@@ -169,8 +181,8 @@ function Picker({ rounds, socketOpen, send, onView, onLive, onLoad, current }: P
   const bodyRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (socketOpen) send({ cmd: 'rounds', from, to })
-  }, [socketOpen, from, to, send])
+    if (socketOpen) send({ cmd: 'rounds', tf, from, to })
+  }, [socketOpen, tf, from, to, send])
 
   const list = useMemo(() => rounds ?? [], [rounds])
   let idx = list.findIndex((r) => r.start === sel)
@@ -201,6 +213,7 @@ function Picker({ rounds, socketOpen, send, onView, onLive, onLoad, current }: P
       else if (k === 'Enter') {
         if (row?.ended) onLoad(row.start)
       } else if (k === 'l' || k === 'L') onLive()
+      else if (k === 't' || k === 'T') onTf(tf === '5m' ? '15m' : '5m')
       else return
       e.preventDefault()
     }
@@ -208,14 +221,28 @@ function Picker({ rounds, socketOpen, send, onView, onLive, onLoad, current }: P
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const roundNo = (r: Round) => Math.floor((r.start - from) / 300) + 1
-  const perDay = Math.round((to - from) / 300)
+  const secs = TF_SECS[tf]
+  const roundNo = (r: Round) => Math.floor((r.start - from) / secs) + 1
+  const perDay = Math.round((to - from) / secs)
 
   return (
     <>
       <div className="picker">
         <div className="pk-head">
           <span className="t">Replay</span>
+          <div className="days pk-tf">
+            {TFS.map((x) => (
+              <button
+                key={x}
+                type="button"
+                tabIndex={-1}
+                className={x === tf ? `on ${x === '15m' ? 'on-15' : ''}` : ''}
+                onClick={() => onTf(x)}
+              >
+                {x}
+              </button>
+            ))}
+          </div>
           <div className="days">
             {DAYS.map((b) => (
               <button

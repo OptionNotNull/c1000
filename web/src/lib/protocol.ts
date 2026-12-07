@@ -32,7 +32,7 @@ export interface Trade {
 
 export interface Market {
   coin: Coin
-  tf: Tf // round length; replay rounds are always 5m
+  tf: Tf // round length
   title: string
   slug: string
   start: number // unix s
@@ -71,6 +71,7 @@ export interface VolumeBucket {
 }
 
 export interface ReplayInfo {
+  tf: Tf
   state: ReplayPhase
   start: number | null
   end: number | null
@@ -84,14 +85,14 @@ export type ServerMessage =
   | { type: 'snapshot'; markets: Market[] }
   | { type: 'market'; market: Market }
   | { type: 'status'; upstream: Upstream; mock: boolean }
-  | { type: 'rounds'; from: number; to: number; rounds: Round[] } // newest first; echoes the request range
+  | { type: 'rounds'; tf: Tf; from: number; to: number; rounds: Round[] } // newest first; echoes the request range
   | ({ type: 'replay' } & ReplayInfo)
   | { type: 'clock'; t: number } // unix ms
 
 /** Client -> server commands on /replay. */
 export type ReplayCommand =
-  | { cmd: 'rounds'; from: number; to: number } // starts in [from, to), unix s
-  | { cmd: 'load'; start: number }
+  | { cmd: 'rounds'; tf: Tf; from: number; to: number } // starts in [from, to), unix s
+  | { cmd: 'load'; tf: Tf; start: number }
   | { cmd: 'play' }
   | { cmd: 'pause' }
   | { cmd: 'seek'; t: number } // unix ms
@@ -101,6 +102,9 @@ export const SPEEDS = [0.5, 1, 2, 5, 10] as const
 
 export const TFS = ['5m', '15m'] as const
 export type Tf = (typeof TFS)[number]
+
+/** Round length in seconds. */
+export const TF_SECS: Record<Tf, number> = { '5m': 300, '15m': 900 }
 
 export function isTf(v: unknown): v is Tf {
   return typeof v === 'string' && (TFS as readonly string[]).includes(v)
