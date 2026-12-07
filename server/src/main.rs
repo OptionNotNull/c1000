@@ -35,6 +35,9 @@ struct Cli {
     /// purplefox gRPC endpoint for replays (falls back to ~/.purplefox.json `host`)
     #[arg(long, env = "PURPLEFOX_URL")]
     purplefox_url: Option<String>,
+    /// purplefox gRPC endpoint for 15m replays (a separate stack; same token)
+    #[arg(long, env = "PURPLEFOX_15M_URL")]
+    purplefox_15m_url: Option<String>,
     /// purplefox bearer token (falls back to ~/.purplefox.json `token`)
     #[arg(long, env = "PURPLEFOX_TOKEN", hide_env_values = true)]
     purplefox_token: Option<String>,
@@ -58,13 +61,16 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let pf = purplefox::Config::resolve(cli.purplefox_url.clone(), cli.purplefox_token.clone());
+    let pf15 = purplefox::Config {
+        url: cli.purplefox_15m_url.clone(),
+        token: pf.token.clone(),
+    };
     if !cli.mock {
-        tracing::info!(
-            "replay source: {}",
-            pf.url.as_deref().unwrap_or("<not configured>")
-        );
+        let show =
+            |c: &purplefox::Config| c.url.clone().unwrap_or_else(|| "<not configured>".into());
+        tracing::info!("replay sources: 5m {}, 15m {}", show(&pf), show(&pf15));
     }
-    let rp = replay::Replay::new(cli.mock, pf);
+    let rp = replay::Replay::new(cli.mock, [pf, pf15]);
 
     let mut app = Router::new()
         .route(

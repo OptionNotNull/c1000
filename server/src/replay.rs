@@ -8,7 +8,7 @@ use axum::extract::ws::{Message, WebSocket};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
-use crate::book::{COINS, MAX_TRADES, ROUND_SECS, now_secs};
+use crate::book::{COINS, MAX_TRADES, now_secs};
 use crate::protocol::*;
 use crate::purplefox::{self, pb};
 
@@ -106,6 +106,7 @@ impl CoinData {
 }
 
 pub struct RoundData {
+    tf: Tf,
     start: u64,
     end: u64,
     coins: Vec<CoinData>,
@@ -114,8 +115,8 @@ pub struct RoundData {
 
 impl RoundData {
     /// Build from purplefox-shaped frames (Up book) and trades (both outcomes).
-    fn build(start: u64, frames: Vec<pb::Frame>, trades: Vec<pb::Trade>) -> Self {
-        let end = start + ROUND_SECS;
+    fn build(tf: Tf, start: u64, frames: Vec<pb::Frame>, trades: Vec<pb::Trade>) -> Self {
+        let end = start + tf.secs();
         let mut coins: Vec<CoinData> = COINS.iter().map(|_| CoinData::default()).collect();
         let lv = |v: Vec<pb::Level>| -> Box<[Level]> {
             v.into_iter()
@@ -193,6 +194,7 @@ impl RoundData {
             })
             .collect();
         Self {
+            tf,
             start,
             end,
             coins,
@@ -211,9 +213,9 @@ impl RoundData {
             .unwrap_or_default();
         MarketMsg {
             coin: COINS[ci].into(),
-            tf: Tf::M5,
+            tf: self.tf,
             title: format!("{} Up or Down", NAMES[ci]),
-            slug: format!("{}-updown-5m-{}", COINS[ci], self.start),
+            slug: format!("{}-updown-{}-{}", COINS[ci], self.tf.label(), self.start),
             start: self.start,
             end: self.end,
             down: mirror(&up),
@@ -233,27 +235,38 @@ impl RoundData {
 
 pub struct Replay {
     mock: bool,
-    pf: purplefox::Client,
-    configured: bool,
+    /// One purplefox per timeframe, indexed like `Tf::ALL` (each stack records one round length).
+    pf: [purplefox::Client; 2],
+    configured: [bool; 2],
     cache: Mutex<VecDeque<Arc<RoundData>>>,
 }
 
 impl Replay {
-    pub fn new(mock: bool, cfg: purplefox::Config) -> Arc<Self> {
+    pub fn new(mock: bool, cfg: [purplefox::Config; 2]) -> Arc<Self> {
         Arc::new(Self {
             mock,
-            configured: cfg.url.is_some(),
-            pf: purplefox::Client::new(cfg),
+            configured: [cfg[0].url.is_some(), cfg[1].url.is_some()],
+            pf: cfg.map(purplefox::Client::new),
             cache: Mutex::new(VecDeque::new()),
         })
     }
 
-    async fn rounds(&self, from: u64, to: u64) -> Result<Vec<RoundMsg>> {
+    fn client(&self, tf: Tf) -> Result<&purplefox::Client> {
+        let i = tf_index(tf);
+        anyhow::ensure!(
+            self.configured[i],
+            "no purplefox configured for {} replays",
+            tf.label()
+        );
+        Ok(&self.pf[i])
+    }
+
+    async fn rounds(&self, tf: Tf, from: u64, to: u64) -> Result<Vec<RoundMsg>> {
         if self.mock {
-            return Ok(mock_rounds(from, to, now_secs()));
+            return Ok(mock_rounds(tf, from, to, now_secs()));
         }
         let mut v: Vec<RoundMsg> = self
-            .pf
+            .client(tf)?
             .rounds(from, to)
             .await?
             .into_iter()
@@ -264,10 +277,10 @@ impl Replay {
         Ok(v)
     }
 
-    async fn load(&self, start: u64) -> Result<Arc<RoundData>> {
+    async fn load(&self, tf: Tf, start: u64) -> Result<Arc<RoundData>> {
         {
             let mut c = self.cache.lock().unwrap();
-            if let Some(i) = c.iter().position(|r| r.start == start) {
+            if let Some(i) = c.iter().position(|r| r.tf == tf && r.start == start) {
                 let r = c.remove(i).unwrap();
                 c.push_front(r.clone());
                 return Ok(r);
@@ -275,23 +288,28 @@ impl Replay {
         }
         let t0 = std::time::Instant::now();
         let (frames, trades) = if self.mock {
-            mock_round(start, true)
+            mock_round(tf, start, true)
         } else {
-            self.pf.replay(start).await?
+            self.client(tf)?.replay(start).await?
         };
         let (nf, nt) = (frames.len(), trades.len());
-        let data = Arc::new(RoundData::build(start, frames, trades));
+        let data = Arc::new(RoundData::build(tf, start, frames, trades));
         tracing::info!(
-            "replay round {start}: {nf} frames, {nt} trades, kept {} frames in {:?}",
+            "replay {} round {start}: {nf} frames, {nt} trades, kept {} frames in {:?}",
+            tf.label(),
             data.coins.iter().map(|c| c.frames.len()).sum::<usize>(),
             t0.elapsed()
         );
         let mut c = self.cache.lock().unwrap();
-        c.retain(|r| r.start != start);
+        c.retain(|r| !(r.tf == tf && r.start == start));
         c.push_front(data.clone());
         c.truncate(CACHE);
         Ok(data)
     }
+}
+
+fn tf_index(tf: Tf) -> usize {
+    Tf::ALL.iter().position(|&x| x == tf).unwrap_or(0)
 }
 
 fn round_msg(r: pb::Round) -> RoundMsg {
@@ -340,7 +358,7 @@ impl Rng {
 }
 
 /// Deterministic fake round. `full = false` skips book frames (summary only).
-fn mock_round(start: u64, full: bool) -> (Vec<pb::Frame>, Vec<pb::Trade>) {
+fn mock_round(tf: Tf, start: u64, full: bool) -> (Vec<pb::Frame>, Vec<pb::Trade>) {
     let mut frames = Vec::new();
     let mut trades = Vec::new();
     for (ci, coin) in COINS.iter().enumerate() {
@@ -348,7 +366,7 @@ fn mock_round(start: u64, full: bool) -> (Vec<pb::Frame>, Vec<pb::Trade>) {
         let mut sizes = Rng::new(start * 13 + ci as u64);
         let mut tr = Rng::new(start * 17 + ci as u64);
         let mut m: i64 = 50;
-        let steps = ROUND_SECS * 1000 / TICK_MS;
+        let steps = tf.secs() * 1000 / TICK_MS;
         for s in 0..steps {
             let ts = start * 1000 + s * TICK_MS;
             if walk.f() < 0.06 {
@@ -395,14 +413,15 @@ fn mock_round(start: u64, full: bool) -> (Vec<pb::Frame>, Vec<pb::Trade>) {
     (frames, trades)
 }
 
-fn mock_rounds(from: u64, to: u64, now: u64) -> Vec<RoundMsg> {
+fn mock_rounds(tf: Tf, from: u64, to: u64, now: u64) -> Vec<RoundMsg> {
+    let len = tf.secs();
     let to = to.min(now + 1);
-    let mut s = from.div_ceil(ROUND_SECS) * ROUND_SECS;
+    let mut s = from.div_ceil(len) * len;
     let mut out = Vec::new();
     // Bound the work for silly ranges (one week of rounds).
     while s < to && out.len() < 2016 {
-        let ended = s + ROUND_SECS + SETTLE_SECS <= now;
-        let (_, trades) = mock_round(s, false);
+        let ended = s + len + SETTLE_SECS <= now;
+        let (_, trades) = mock_round(tf, s, false);
         let coins = COINS
             .iter()
             .map(|c| {
@@ -423,11 +442,11 @@ fn mock_rounds(from: u64, to: u64, now: u64) -> Vec<RoundMsg> {
             .collect();
         out.push(RoundMsg {
             start: s,
-            end: s + ROUND_SECS,
+            end: s + len,
             ended,
             coins,
         });
-        s += ROUND_SECS;
+        s += len;
     }
     out.reverse();
     out
@@ -438,20 +457,35 @@ fn mock_rounds(from: u64, to: u64, now: u64) -> Vec<RoundMsg> {
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "lowercase")]
 enum Cmd {
-    Rounds { from: u64, to: u64 },
-    Load { start: u64 },
+    Rounds {
+        from: u64,
+        to: u64,
+        #[serde(default)]
+        tf: Tf,
+    },
+    Load {
+        start: u64,
+        #[serde(default)]
+        tf: Tf,
+    },
     Play,
     Pause,
-    Seek { t: f64 },
-    Speed { x: f64 },
+    Seek {
+        t: f64,
+    },
+    Speed {
+        x: f64,
+    },
 }
 
 enum Event {
-    Rounds(u64, u64, Result<Vec<RoundMsg>>),
+    Rounds(Tf, u64, u64, Result<Vec<RoundMsg>>),
     Loaded(u64, Result<Arc<RoundData>>),
 }
 
 struct Session {
+    /// Timeframe of the loaded (or loading) round.
+    tf: Tf,
     state: ReplayState,
     start: Option<u64>,
     data: Option<Arc<RoundData>>,
@@ -469,9 +503,10 @@ impl Session {
     fn replay_msg(&self) -> ServerMsg {
         let d = self.data.as_ref();
         ServerMsg::Replay {
+            tf: self.tf,
             state: self.state,
             start: self.start,
-            end: self.start.map(|s| s + ROUND_SECS),
+            end: self.start.map(|s| s + self.tf.secs()),
             playing: self.playing,
             speed: self.speed,
             error: self.error.clone(),
@@ -530,6 +565,7 @@ async fn send(sock: &mut WebSocket, msgs: impl IntoIterator<Item = ServerMsg>) -
 
 pub async fn client(mut sock: WebSocket, rp: Arc<Replay>) {
     let mut s = Session {
+        tf: Tf::M5,
         state: ReplayState::Idle,
         start: None,
         data: None,
@@ -540,7 +576,7 @@ pub async fn client(mut sock: WebSocket, rp: Arc<Replay>) {
         last: vec![],
         gen_: 0,
     };
-    let upstream = if rp.mock || rp.configured {
+    let upstream = if rp.mock || rp.configured.iter().any(|&c| c) {
         Upstream::Connected
     } else {
         Upstream::Down
@@ -569,8 +605,8 @@ pub async fn client(mut sock: WebSocket, rp: Arc<Replay>) {
                 _ => vec![],
             },
             Some(ev) = rx.recv() => match ev {
-                Event::Rounds(from, to, Ok(rounds)) => vec![ServerMsg::Rounds { from, to, rounds }],
-                Event::Rounds(_, _, Err(e)) => {
+                Event::Rounds(tf, from, to, Ok(rounds)) => vec![ServerMsg::Rounds { tf, from, to, rounds }],
+                Event::Rounds(_, _, _, Err(e)) => {
                     tracing::warn!("replay rounds: {e:#}");
                     vec![s.fail("Could not list rounds")]
                 }
@@ -590,7 +626,7 @@ pub async fn client(mut sock: WebSocket, rp: Arc<Replay>) {
                 }
             },
             _ = iv.tick(), if s.playing => {
-                let end = s.start.unwrap_or(0) * 1000 + ROUND_SECS * 1000;
+                let end = s.start.unwrap_or(0) * 1000 + s.tf.secs() * 1000;
                 s.t = (s.t + (TICK_MS as f64 * s.speed).round() as u64).min(end);
                 let mut out = s.changed();
                 out.push(s.clock());
@@ -615,36 +651,37 @@ fn handle(
 ) -> Vec<ServerMsg> {
     let ready = s.state == ReplayState::Ready && s.data.is_some();
     match cmd {
-        Cmd::Rounds { from, to } => {
+        Cmd::Rounds { from, to, tf } => {
             let (rp, tx) = (rp.clone(), tx.clone());
             tokio::spawn(async move {
-                let _ = tx.send(Event::Rounds(from, to, rp.rounds(from, to).await));
+                let _ = tx.send(Event::Rounds(tf, from, to, rp.rounds(tf, from, to).await));
             });
             vec![]
         }
-        Cmd::Load { start } => {
+        Cmd::Load { start, tf } => {
             s.gen_ += 1;
             s.data = None;
             s.playing = false;
+            s.tf = tf;
             s.start = Some(start);
-            if start % ROUND_SECS != 0 {
+            if start % tf.secs() != 0 {
                 return vec![s.fail("Invalid round start")];
             }
-            if start + ROUND_SECS + SETTLE_SECS > now_secs() {
+            if start + tf.secs() + SETTLE_SECS > now_secs() {
                 return vec![s.fail("Round still running")];
             }
             s.state = ReplayState::Loading;
             s.error = None;
             let (rp, tx, g) = (rp.clone(), tx.clone(), s.gen_);
             tokio::spawn(async move {
-                let _ = tx.send(Event::Loaded(g, rp.load(start).await));
+                let _ = tx.send(Event::Loaded(g, rp.load(tf, start).await));
             });
             vec![s.replay_msg()]
         }
         Cmd::Play if ready => {
             let mut out = vec![];
             let start = s.start.unwrap_or(0) * 1000;
-            if s.t >= start + ROUND_SECS * 1000 {
+            if s.t >= start + s.tf.secs() * 1000 {
                 s.t = start;
                 out.extend(s.snapshot());
                 out.push(s.clock());
@@ -664,7 +701,7 @@ fn handle(
             } else {
                 start
             };
-            s.t = t.clamp(start, start + ROUND_SECS * 1000);
+            s.t = t.clamp(start, start + s.tf.secs() * 1000);
             s.snapshot().into_iter().chain([s.clock()]).collect()
         }
         Cmd::Speed { x } => {
@@ -726,7 +763,7 @@ mod tests {
             .map(|i| trade("btc", "up", "buy", 0.5, 2.0, MS + 150 + i))
             .collect();
         trades.push(trade("eth", "down", "sell", 0.25, 4.0, MS + 10_000));
-        RoundData::build(S, frames, trades)
+        RoundData::build(Tf::M5, S, frames, trades)
     }
 
     #[test]
@@ -827,6 +864,7 @@ mod tests {
         assert_eq!(d.buckets[1], Bucket { v: 0.0, up: true });
 
         let d = RoundData::build(
+            Tf::M5,
             S,
             vec![],
             vec![
@@ -859,14 +897,35 @@ mod tests {
 
     #[test]
     fn mock_is_deterministic() {
-        let a = mock_round(S, true);
-        let b = mock_round(S, true);
+        let a = mock_round(Tf::M5, S, true);
+        let b = mock_round(Tf::M5, S, true);
         assert_eq!(a.0.len(), b.0.len());
         assert_eq!(a.1.len(), b.1.len());
-        let rs = mock_rounds(S, S + 900, S + 600 + 20);
+        let rs = mock_rounds(Tf::M5, S, S + 900, S + 600 + 20);
         assert_eq!(rs.len(), 3);
         assert_eq!(rs[0].start, S + 600);
         assert!(!rs[0].ended && rs[0].coins[0].result.is_none());
         assert!(rs[2].ended);
+    }
+
+    #[test]
+    fn fifteen_minute_rounds() {
+        let s15 = S - S % 900;
+        let rs = mock_rounds(Tf::M15, s15, s15 + 2700, s15 + 2700 + 20);
+        assert_eq!(rs.len(), 3);
+        assert!(
+            rs.iter()
+                .all(|r| r.end - r.start == 900 && r.start % 900 == 0)
+        );
+        let (frames, trades) = mock_round(Tf::M15, s15, true);
+        assert!(
+            trades.iter().any(|t| t.ts as u64 >= (s15 + 600) * 1000),
+            "trades span 15 minutes"
+        );
+        let d = RoundData::build(Tf::M15, s15, frames, trades);
+        let m = d.market(0, d.coins[0].pos((s15 + 900) * 1000));
+        assert_eq!(m.tf, Tf::M15);
+        assert_eq!(m.end, s15 + 900);
+        assert_eq!(m.slug, format!("btc-updown-15m-{s15}"));
     }
 }

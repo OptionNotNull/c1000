@@ -1,5 +1,5 @@
 //! Wire types sent to the web client (mirrored in web/src/lib/protocol.ts).
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Level {
@@ -30,9 +30,10 @@ pub enum Outcome {
 }
 
 /// Round length of a market series.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Tf {
     #[serde(rename = "5m")]
+    #[default]
     M5,
     #[serde(rename = "15m")]
     M15,
@@ -118,11 +119,13 @@ pub enum ServerMsg {
         mock: bool,
     },
     Rounds {
+        tf: Tf,
         from: u64,
         to: u64,
         rounds: Vec<RoundMsg>,
     },
     Replay {
+        tf: Tf,
         state: ReplayState,
         start: Option<u64>,
         end: Option<u64>,

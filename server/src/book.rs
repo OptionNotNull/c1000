@@ -7,7 +7,6 @@ use tokio::sync::broadcast;
 use crate::protocol::*;
 
 pub const COINS: [&str; 4] = ["btc", "eth", "sol", "xrp"];
-pub const ROUND_SECS: u64 = 300;
 pub const MAX_LEVELS: usize = 50;
 /// Recent trades kept and sent per market.
 pub const MAX_TRADES: usize = 60;
