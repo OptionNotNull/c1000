@@ -41,7 +41,7 @@ cargo test --manifest-path server/Cargo.toml
 - Stockbit-style dense order book: IBM Plex Sans + Plex Mono, tabular numbers, thin borders.
   Bid/offer coloured vs round open (green above, red below). Up label green, Down red.
 - Grid of 4 panels fills the window; book rows auto-fit the available height.
-- Keyboard-first: `1`–`4` focus a coin, `T` toggles 5m/15m (live only; saved in localStorage; replay is 5m only), `Enter` on a tabbed panel, `Esc` back. No back
+- Keyboard-first: `1`–`4` focus a coin, `T` toggles 5m/15m (live grid and replay picker; saved in localStorage), `Enter` on a tabbed panel, `Esc` back. No back
   buttons or hint text. Focus view = panel + 480px trades column on the right.
 - No top bar. Bottom-right overlay: 5m/15m switch (live only) and a connection pill only when not live.
 - Labels: "Shares" (not "Lot"), "Side" (not "Code").
